@@ -1,15 +1,19 @@
-import type { TuiPluginApi } from "@opencode-ai/plugin/tui";
-import type { TextLine, TextTone } from "./schema-text.ts";
-import type { ToolDetail } from "./tool-detail.ts";
+import type { Plugin } from "@opencode/plugin/tui";
+import type { TextLine, TextTone } from "../schema-text.ts";
+import type { ToolDetail } from "../tool-detail.ts";
 
 // The host dialog starts a quarter down the screen; its padding plus this view's
 // title, footer, gaps and a margin clear of the status bar take the remaining rows.
 const chromeRows = 9;
+/** The host's own dialogs pad their content this far from each side. */
+const dialogInset = 3;
 
-type DialogElement = ReturnType<TuiPluginApi["ui"]["DialogAlert"]>;
+export type DialogElement = ReturnType<
+  Parameters<Plugin.Context["ui"]["dialog"]["show"]>[0]
+>;
 
 /** Renders a tool's detail sections in a keyboard-scrollable box inside the host's dialog frame. */
-export async function createDetailViewer(api: TuiPluginApi) {
+export async function createDetailView(context: Plugin.Context) {
   // The host supplies its shared runtime; importing this entrypoint stays Node-safe.
   const {
     BoxRenderable,
@@ -20,13 +24,14 @@ export async function createDetailViewer(api: TuiPluginApi) {
     TextRenderable,
   } = await import("@opentui/core");
 
+  /** Call while the host renders the dialog, so the dialog owns the view's key bindings. */
   return (detail: ToolDetail): DialogElement => {
-    const { renderer } = api;
-    const theme = api.theme.current;
-    const toneColours: Record<TextTone, typeof theme.text> = {
-      plain: theme.text,
-      name: theme.text,
-      muted: theme.textMuted,
+    const { renderer } = context;
+    const theme = context.theme.surface("dialog");
+    const toneColours: Record<TextTone, typeof theme.text.base> = {
+      plain: theme.text.base,
+      name: theme.text.base,
+      muted: theme.text.muted,
     };
     const styled = (lines: readonly TextLine[]) =>
       new StyledText(
@@ -49,14 +54,14 @@ export async function createDetailViewer(api: TuiPluginApi) {
       );
     const view = new BoxRenderable(renderer, {
       flexDirection: "column",
-      paddingX: 2,
+      paddingX: dialogInset,
       paddingBottom: 1,
       gap: 1,
     });
     view.add(
       new TextRenderable(renderer, {
         content: detail.title,
-        fg: theme.text,
+        fg: theme.text.base,
         attributes: TextAttributes.BOLD,
         selectable: false,
       }),
@@ -69,7 +74,7 @@ export async function createDetailViewer(api: TuiPluginApi) {
       body.add(
         new TextRenderable(renderer, {
           content: detail.subtitle,
-          fg: theme.textMuted,
+          fg: theme.text.muted,
           wrapMode: "word",
         }),
       );
@@ -79,7 +84,7 @@ export async function createDetailViewer(api: TuiPluginApi) {
       block.add(
         new TextRenderable(renderer, {
           content: section.heading,
-          fg: theme.accent,
+          fg: theme.hue.accent[500],
           attributes: TextAttributes.BOLD,
           selectable: false,
         }),
@@ -87,7 +92,7 @@ export async function createDetailViewer(api: TuiPluginApi) {
       block.add(
         new TextRenderable(renderer, {
           content: styled(section.lines),
-          fg: theme.text,
+          fg: theme.text.base,
           wrapMode: "word",
         }),
       );
@@ -103,8 +108,8 @@ export async function createDetailViewer(api: TuiPluginApi) {
       verticalScrollbarOptions: {
         paddingLeft: 1,
         trackOptions: {
-          backgroundColor: theme.backgroundElement,
-          foregroundColor: theme.border,
+          backgroundColor: theme.background.raised.high,
+          foregroundColor: theme.scrollbar.base,
         },
       },
     });
@@ -120,37 +125,29 @@ export async function createDetailViewer(api: TuiPluginApi) {
     view.add(
       new TextRenderable(renderer, {
         content: "↑/↓ scroll · pgup/pgdn page · home/end · esc back",
-        fg: theme.textMuted,
+        fg: theme.text.muted,
         selectable: false,
       }),
     );
     renderer.on("resize", fit);
-    // The session's global paging keys close dialogs; a later layer on the
-    // focused box takes precedence, as the host's own DialogSelect does.
-    const unbind = api.keymap.registerLayer({
-      target: scroll,
-      targetMode: "focus",
-      bindings: [
-        { key: "pageup", cmd: () => scroll.scrollBy(-1 / 2, "viewport") },
-        { key: "pagedown", cmd: () => scroll.scrollBy(1 / 2, "viewport") },
-        { key: "home", cmd: () => scroll.scrollBy(-1, "content") },
-        { key: "end", cmd: () => scroll.scrollBy(1, "content") },
-      ],
-    });
-    // Escape first restores the host's previous input focus, as after native DialogSelect.
-    const focus = setTimeout(() => {
-      if (!scroll.isDestroyed && !api.lifecycle.signal.aborted) {
-        scroll.focus();
-      }
-    }, 1);
-    const dispose = () => view.destroyRecursively();
-    api.lifecycle.signal.addEventListener("abort", dispose, { once: true });
     view.on(RenderableEvents.DESTROYED, () => {
-      clearTimeout(focus);
       renderer.off("resize", fit);
-      unbind();
-      api.lifecycle.signal.removeEventListener("abort", dispose);
     });
+    // An open dialog puts the host in its modal input mode, where nothing is focused. The host
+    // removes the layer with the dialog that rendered it; `enabled` covers a layer that outlives
+    // its view.
+    context.keymap.layer(() => ({
+      mode: "modal",
+      enabled: () => !scroll.isDestroyed,
+      commands: [
+        { bind: "up", run: () => scroll.scrollBy(-1) },
+        { bind: "down", run: () => scroll.scrollBy(1) },
+        { bind: "pageup", run: () => scroll.scrollBy(-1 / 2, "viewport") },
+        { bind: "pagedown", run: () => scroll.scrollBy(1 / 2, "viewport") },
+        { bind: "home", run: () => scroll.scrollBy(-1, "content") },
+        { bind: "end", run: () => scroll.scrollBy(1, "content") },
+      ],
+    }));
     // OpenTUI accepts Renderable children; Solid's shared JSX type still names DOM nodes.
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- OpenTUI's reconciler inserts Renderable instances directly.
     return view as unknown as DialogElement;

@@ -1,6 +1,6 @@
 {
   "name": "@lunchbox-labs/opencode-tool-inspector",
-  "version": "0.3.3",
+  "version": "1.0.0",
   "description": "Inspect the tools available to OpenCode agents from the TUI",
   "license": "MIT",
   "type": "module",
@@ -13,9 +13,21 @@
     "node": ">=22.18.0"
   },
   "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
     "./tui": {
       "types": "./dist/tui.d.ts",
       "default": "./dist/tui.js"
+    },
+    "./rpc": {
+      "types": "./dist/rpc.d.ts",
+      "default": "./dist/rpc.js"
     }
   },
   "files": [
@@ -29,12 +41,14 @@
     "test:package": "node --experimental-strip-types --test tests/package.integration.ts"
   },
   "devDependencies": {
-    "@opencode-ai/plugin": "1.19.6",
-    "@opencode-ai/sdk": "1.19.6",
-    "@opentui/core": "0.4.5",
-    "@opentui/keymap": "0.4.5",
-    "@opentui/solid": "0.4.5",
-    "solid-js": "1.9.12"
+    "@opencode/client": "2.4.3",
+    "@opencode/plugin": "2.4.3",
+    "@opencode/theme": "2.4.3",
+    "@opentui/core": "0.9.9",
+    "@opentui/keymap": "0.9.9",
+    "@opentui/solid": "0.9.9",
+    "effect": "4.1.0",
+    "solid-js": "1.9.17"
   },
   "publishConfig": {
     "access": "public",

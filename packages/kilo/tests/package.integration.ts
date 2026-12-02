@@ -157,7 +157,7 @@ for (const specifier of ['@lunchbox-labs/kilo-tool-inspector', '@lunchbox-labs/k
       timeout: 60_000,
       signal: t.signal,
     });
-    // The export has the same type as the OpenCode package's, over Kilo's TuiPlugin.
+    // The export is exactly { id, tui } over Kilo's TuiPlugin.
     await writeFile(
       join(root, "consumer.mts"),
       `import type { TuiPlugin, TuiPluginModule } from '@kilocode/plugin/tui';

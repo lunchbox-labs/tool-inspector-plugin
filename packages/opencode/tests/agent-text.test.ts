@@ -1,97 +1,121 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentAccessLines } from "../../core/src/agent-text.ts";
-import { resolveToolAgentAccess } from "../../core/src/agents.ts";
 import { linesText } from "../../core/src/schema-text.ts";
+import { resolveToolAgentAccess } from "../../core/src/v2/access.ts";
 import { opencodeHost } from "../src/host.ts";
 
-const allowAll = { permission: "*", pattern: "*", action: "allow" } as const;
+const allowAll = { action: "*", resource: "*", effect: "allow" } as const;
+const always =
+  "Configured rules only. A saved approval can already allow a call shown as Ask, and a plugin can change a call's outcome.";
+const editing =
+  "OpenCode offers GPT-5 and later GPT models patch, and every other model edit and write.";
 
 function render(
-  tool: string,
-  agents: Parameters<typeof resolveToolAgentAccess>[1],
-  options?: Parameters<typeof resolveToolAgentAccess>[2],
+  tool: { id: string; permission?: string },
+  agents: unknown[],
+  sessionPermissions?: unknown,
 ) {
-  const [access] = resolveToolAgentAccess([tool], agents, options);
+  const [access] = resolveToolAgentAccess(
+    [{ id: tool.id, permission: tool.permission ?? tool.id }],
+    agents,
+    { sessionPermissions, nativeAgents: opencodeHost.nativeAgents },
+  );
   return linesText(agentAccessLines(access, opencodeHost));
 }
 
-test("tools sharing a permission name it, with compact labels and no mode annotations", () => {
-  assert.equal(
-    render(
-      "write",
-      [
-        { name: "docs", mode: "subagent", permission: [allowAll] },
+test("tools sharing a permission name it and say which models get them, primary agents first", () => {
+  for (const id of ["write", "edit", "patch"]) {
+    assert.equal(
+      render({ id, permission: "edit" }, [
+        { id: "docs", mode: "subagent", permissions: [allowAll] },
         {
-          name: "build",
+          id: "build",
           mode: "all",
-          permission: [
+          permissions: [
             allowAll,
-            { permission: "edit", pattern: "*.lock", action: "deny" },
+            { action: "edit", resource: "*.lock", effect: "deny" },
           ],
         },
-      ],
-      { primaryTools: ["edit"] },
-    ),
+      ]),
+      [
+        ...(id === "edit" ? [] : ["Checked as the edit permission."]),
+        always,
+        editing,
+        "build  Allow",
+        "  *.lock: Deny",
+        "docs  Allow",
+      ].join("\n"),
+    );
+  }
+});
+
+test("web search says it needs a provider", () => {
+  assert.equal(
+    render({ id: "websearch" }, [
+      { id: "build", mode: "primary", permissions: [allowAll] },
+    ]),
     [
-      "Checked as the edit permission.",
+      always,
+      "Offered only when a web search provider is set up.",
       "build  Allow",
-      "  *.lock: Deny",
-      "docs  Deny",
     ].join("\n"),
   );
 });
 
-test("custom agents show only permissions, native hidden agents are left out, and unreadable rules are unknown", () => {
+test("OpenCode's own hidden agents are left out, a hidden custom agent stays, and unreadable rules are unknown", () => {
   assert.equal(
-    render("read", [
-      { name: "title", mode: "primary", native: true, hidden: true },
+    render({ id: "read" }, [
+      { id: "title", mode: "primary", hidden: true, permissions: [allowAll] },
+      { id: "summary", mode: "primary", hidden: true, permissions: [] },
+      { id: "compaction", mode: "primary", hidden: true, permissions: [] },
       {
-        name: "reviewer",
+        id: "reviewer",
         mode: "subagent",
         hidden: true,
-        permission: [allowAll],
+        permissions: [allowAll],
       },
-      { name: "broken", mode: "primary", permission: "nope" },
+      { id: "broken", mode: "primary", permissions: "nope" },
     ]),
-    ["broken  Unknown", "reviewer  Allow"].join("\n"),
+    [always, "broken  Unknown", "reviewer  Allow"].join("\n"),
   );
 });
 
 test("a tool no listed agent can run says so instead of rendering nothing", () => {
   assert.equal(
-    render("read", [
-      { name: "title", mode: "primary", native: true, hidden: true },
+    render({ id: "read" }, [
+      { id: "title", mode: "primary", hidden: true, permissions: [] },
     ]),
     "OpenCode reported no agents that use tools.",
   );
 });
 
-test("path rules use compact labels and preserve precedence when patterns overlap", () => {
+test("path rules keep their precedence when patterns overlap", () => {
   assert.equal(
-    render("read", [
+    render({ id: "read" }, [
       {
-        name: "build",
+        id: "build",
         mode: "primary",
-        permission: [
+        permissions: [
           allowAll,
-          { permission: "read", pattern: ".env", action: "deny" },
-          { permission: "read", pattern: "secrets/**", action: "ask" },
-          { permission: "read", pattern: "secrets/public/*", action: "allow" },
+          { action: "read", resource: ".env", effect: "deny" },
+          { action: "read", resource: "secrets/**", effect: "ask" },
+          { action: "read", resource: "secrets/public/*", effect: "allow" },
         ],
       },
       {
-        name: "plan",
+        id: "plan",
         mode: "primary",
-        permission: [{ permission: "read", pattern: "*", action: "ask" }],
+        permissions: [{ action: "read", resource: "*", effect: "ask" }],
       },
       {
-        name: "explore",
+        id: "explore",
         mode: "subagent",
-        permission: [{ permission: "read", pattern: "*", action: "deny" }],
+        permissions: [{ action: "read", resource: "*", effect: "deny" }],
       },
     ]),
     [
+      always,
       "build  Allow",
       "  .env: Deny",
       "  secrets/**: Ask",

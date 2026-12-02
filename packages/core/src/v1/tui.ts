@@ -2,32 +2,33 @@ import type {
   TuiPlugin,
   TuiPluginApi,
   TuiPluginModule,
-} from "@opencode-ai/plugin/tui";
+} from "@kilocode/plugin/tui";
+import type { ToolAgentAccess } from "../access.ts";
+import { errorText } from "../errors.ts";
+import type { Host } from "../host.ts";
 import {
-  type AgentInput,
-  type ToolAgentAccess,
-  resolveToolAgentAccess,
-} from "./agents.ts";
-import { createDetailViewer } from "./detail-viewer.ts";
-import type { Host } from "./host.ts";
-import { linesText } from "./schema-text.ts";
-import { type ToolDetail, toolDetail } from "./tool-detail.ts";
+  type ToolDetail,
+  plainTextDetail,
+  toolDetail,
+} from "../tool-detail.ts";
 import {
   type BrowsableTool,
+  descriptionSummary,
+  inputCountLabel,
+} from "../tools.ts";
+import { type AgentInput, resolveToolAgentAccess } from "./agents.ts";
+import { createDetailViewer } from "./detail-viewer.ts";
+import {
   type ChosenModel,
   chosenModelLabel,
   configuredModel,
-  descriptionSummary,
-  inputCount,
   providerDefaultModel,
   sessionModel,
   toolsFromIds,
   toolsFromList,
-} from "./tools.ts";
+} from "./tool-list.ts";
 
 const toastTitle = "Tool Inspector";
-/** The plain-text fallback can't scroll, so long sections are cut short. */
-const plainTextSectionLines = 20;
 
 type DialogElement = ReturnType<TuiPluginApi["ui"]["DialogAlert"]>;
 type DialogSize = TuiPluginApi["ui"]["dialog"]["size"];
@@ -45,23 +46,6 @@ interface ToolCatalog {
 }
 
 type ToolList = Pick<ToolCatalog, "tools" | "model" | "notice">;
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  if (typeof error === "object" && error !== null) {
-    const record = error as { message?: unknown; data?: { message?: unknown } };
-    if (typeof record.message === "string") {
-      return record.message;
-    }
-    if (typeof record.data?.message === "string") {
-      return record.data.message;
-    }
-    return JSON.stringify(error);
-  }
-  return String(error);
-}
 
 /** Names of connected MCP servers, whose tools the host's tool list leaves out. */
 function connectedMcpServers(api: TuiPluginApi): string[] {
@@ -291,14 +275,6 @@ async function readCatalog(
   };
 }
 
-function inputCountLabel(tool: BrowsableTool): string | undefined {
-  const count = inputCount(tool.parameters);
-  if (count === undefined) {
-    return undefined;
-  }
-  return count === 1 ? "1 input" : `${count} inputs`;
-}
-
 function registerToolBrowser(host: Host, api: TuiPluginApi): void {
   const toast = (variant: "info" | "warning", message: string) => {
     api.ui.toast({
@@ -376,7 +352,7 @@ function registerToolBrowser(host: Host, api: TuiPluginApi): void {
         tool,
         catalog.model === undefined
           ? undefined
-          : chosenModelLabel(catalog.model),
+          : `As offered to ${chosenModelLabel(catalog.model)}`,
         catalog.access?.get(tool.id),
       );
       const render = await detailViewer();
@@ -388,12 +364,7 @@ function registerToolBrowser(host: Host, api: TuiPluginApi): void {
           ? () =>
               api.ui.DialogAlert({
                 title: detail.title,
-                message: detail.sections
-                  .map(
-                    (section) =>
-                      `${section.heading}\n${linesText(section.lines.slice(0, plainTextSectionLines))}${section.lines.length > plainTextSectionLines ? "\n…" : ""}`,
-                  )
-                  .join("\n\n"),
+                message: plainTextDetail(detail),
               })
           : () => render(detail),
         "xlarge",
@@ -547,7 +518,7 @@ function registerToolBrowser(host: Host, api: TuiPluginApi): void {
   });
 }
 
-/** The Tool Inspector TUI plugin for one host, typed as the OpenCode package has always exported it. */
+/** The Tool Inspector TUI plugin for a host with the OpenCode 1 plugin API. */
 export function createToolInspectorTui(host: Host): {
   id: string;
   tui: TuiPlugin;

@@ -1,7 +1,8 @@
-import type { TuiPluginModule } from "@opencode-ai/plugin/tui";
-import { createToolInspectorTui } from "@lunchbox-labs/tool-inspector-core";
+import type { Plugin } from "@opencode/plugin/tui";
+import { createToolInspectorTui } from "@lunchbox-labs/tool-inspector-core/v2/tui";
 import { opencodeHost } from "./host.ts";
 
-const plugin = createToolInspectorTui(opencodeHost) satisfies TuiPluginModule;
+/** The TUI part: the `/tools` browser, which reads tools through the server part. */
+const tui: Plugin.Definition = createToolInspectorTui(opencodeHost);
 
-export default plugin;
+export default tui;

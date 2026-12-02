@@ -52,8 +52,12 @@ export class TextRenderable extends BoxRenderable {
 }
 
 export class ScrollBoxRenderable extends BoxRenderable {
+  /** The arguments of each scroll, in order. */
+  readonly scrolls: unknown[][] = [];
   focus() {}
-  scrollBy() {}
+  scrollBy(...scroll: unknown[]) {
+    this.scrolls.push(scroll);
+  }
 }
 
 export const RenderableEvents = { DESTROYED: "destroyed" };

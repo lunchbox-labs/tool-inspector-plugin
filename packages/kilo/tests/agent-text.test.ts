@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentAccessLines } from "../../core/src/agent-text.ts";
-import { resolveToolAgentAccess } from "../../core/src/agents.ts";
+import { resolveToolAgentAccess } from "../../core/src/v1/agents.ts";
 import { linesText } from "../../core/src/schema-text.ts";
 import { kiloHost } from "../src/host.ts";
 

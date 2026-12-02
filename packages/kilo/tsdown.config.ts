@@ -13,7 +13,8 @@ export default defineConfig({
   fixedExtension: false,
   deps: {
     neverBundle: true,
-    alwaysBundle: ["@lunchbox-labs/tool-inspector-core"],
+    // The core and its subpaths.
+    alwaysBundle: [/^@lunchbox-labs\/tool-inspector-core(?:\/|$)/],
     // Fails the build if any package from node_modules is inlined.
     onlyBundle: [],
     onlyImport: ["@kilocode/plugin", "@opentui/core"],

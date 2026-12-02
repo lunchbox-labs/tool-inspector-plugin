@@ -1,19 +1,25 @@
 {
   "name": "@lunchbox-labs/tool-inspector-core",
-  "version": "0.3.3",
+  "version": "1.0.0",
   "private": true,
   "description": "Tool Inspector's shared source, bundled into the OpenCode and Kilo packages",
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./v1": "./src/v1/index.ts",
+    "./v2/rpc": "./src/v2/rpc.ts",
+    "./v2/server": "./src/v2/server.ts",
+    "./v2/tui": "./src/v2/tui.ts"
   },
   "devDependencies": {
-    "@opencode-ai/plugin": "1.19.6",
-    "@opencode-ai/sdk": "1.19.6",
-    "@opentui/core": "0.4.5",
-    "@opentui/keymap": "0.4.5",
-    "@opentui/solid": "0.4.5",
-    "solid-js": "1.9.12"
+    "@opencode/client": "2.4.3",
+    "@opencode/plugin": "2.4.3",
+    "@opencode/theme": "2.4.3",
+    "@opentui/core": "0.9.9",
+    "@opentui/keymap": "0.9.9",
+    "@opentui/solid": "0.9.9",
+    "effect": "4.1.0",
+    "solid-js": "1.9.17"
   }
 }

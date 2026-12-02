@@ -1,3 +1,2 @@
-export type { PermissionAction } from "./agents.ts";
+export type { PermissionAction } from "./access.ts";
 export type { AccessNotes, Host } from "./host.ts";
-export { createToolInspectorTui } from "./tui.ts";

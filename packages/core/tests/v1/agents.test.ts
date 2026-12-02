@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type {
+  AgentToolAccess,
+  PermissionAction,
+  PermissionRuleInput,
+} from "../../src/access.ts";
 import {
   type AgentInput,
-  type AgentToolAccess,
-  type PermissionAction,
-  type PermissionRuleInput,
   resolveToolAgentAccess,
-} from "../src/agents.ts";
+} from "../../src/v1/agents.ts";
 
 const rule = (
   permission: string,
@@ -14,7 +16,7 @@ const rule = (
   pattern = "*",
 ): PermissionRuleInput => ({ permission, pattern, action });
 
-// A subset of OpenCode 1.19.6's starting rules for every agent.
+// A subset of the starting rules an OpenCode 1 API host gives every agent.
 const defaults = [
   rule("*", "allow"),
   rule("doom_loop", "ask"),

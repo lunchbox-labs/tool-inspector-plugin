@@ -19,5 +19,7 @@
     "packages/opencode/src/**/*.ts",
     "packages/opencode/tests/**/*.ts",
     "packages/opencode/tsdown.config.ts"
-  ]
+  ],
+  // The OpenCode 1 API adapter is typed against Kilo, in packages/kilo/tsconfig.json.
+  "exclude": ["packages/core/src/v1", "packages/core/tests/v1"]
 }

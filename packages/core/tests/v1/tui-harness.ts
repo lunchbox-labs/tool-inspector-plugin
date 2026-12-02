@@ -1,10 +1,7 @@
 import { EventEmitter } from "node:events";
 import { registerHooks } from "node:module";
-import type {
-  TuiDialogSelectProps,
-  TuiPluginApi,
-} from "@opencode-ai/plugin/tui";
-import { BoxRenderable, TextRenderable } from "./opentui-double.ts";
+import type { TuiDialogSelectProps, TuiPluginApi } from "@kilocode/plugin/tui";
+import { BoxRenderable, TextRenderable } from "../opentui-double.ts";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -13,7 +10,7 @@ registerHooks({
       /\/detail-viewer\.(?:ts|js)$/.test(context.parentURL ?? "")
     ) {
       return {
-        url: new URL("./opentui-double.ts", import.meta.url).href,
+        url: new URL("../opentui-double.ts", import.meta.url).href,
         shortCircuit: true,
       };
     }
