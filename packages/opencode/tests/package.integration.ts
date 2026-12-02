@@ -53,7 +53,7 @@ function importedPackages(code: string): string[] {
 
 test(
   "packed plugin installs on its own with core bundled in and exposes loadable server, TUI and RPC entries with declarations",
-  { timeout: 180_000 },
+  { timeout: 480_000 },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), "tool-inspector-package-"));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -97,7 +97,8 @@ test(
         `@opencode/plugin@${devDependencies["@opencode/plugin"]}`,
         `@types/node@${nodeTypes}`,
       ],
-      { timeout: 120_000, signal: t.signal },
+      // @opencode/plugin brings a large dependency tree, which a Windows runner needs minutes to install.
+      { timeout: 360_000, signal: t.signal },
     );
     const installed = join(root, "node_modules", name);
     const manifest = JSON.parse(
