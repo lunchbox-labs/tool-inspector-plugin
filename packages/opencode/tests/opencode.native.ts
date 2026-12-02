@@ -62,13 +62,13 @@ const expected: Record<
     permission: "glob",
     codeMode: false,
     properties: ["pattern", "path"],
-    required: [],
+    required: ["pattern"],
   },
   grep: {
     permission: "grep",
     codeMode: false,
     properties: ["pattern", "path"],
-    required: [],
+    required: ["pattern"],
   },
   shell: {
     permission: "shell",
@@ -115,6 +115,10 @@ Object.assign(env, {
   XDG_DATA_HOME: join(root, "data"),
   XDG_STATE_HOME: join(root, "state"),
   XDG_CACHE_HOME: join(root, "cache"),
+  // OpenCode's temporary root follows the system one, which is otherwise shared with the machine.
+  TMPDIR: join(root, "tmp"),
+  TEMP: join(root, "tmp"),
+  TMP: join(root, "tmp"),
   npm_config_cache: join(root, "npm-cache"),
   OPENCODE_TEST_HOME: home,
   OPENCODE_DB: join(root, "db.sqlite"),
@@ -132,7 +136,12 @@ const installEnv: NodeJS.ProcessEnv = {
   USERPROFILE: home,
   npm_config_cache: join(root, "npm-cache"),
 };
-for (const directory of [home, project, join(root, "config", "opencode")]) {
+for (const directory of [
+  home,
+  project,
+  join(root, "tmp"),
+  join(root, "config", "opencode"),
+]) {
   await mkdir(directory, { recursive: true });
 }
 

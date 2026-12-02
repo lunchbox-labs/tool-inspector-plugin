@@ -24,11 +24,8 @@ let result;
 try {
   result = spawnSync(
     process.execPath,
-    [
-      // The OpenCode check is TypeScript, as the tests beside it are.
-      "--experimental-strip-types",
-      fileURLToPath(new URL(checks[host], import.meta.url)),
-    ],
+    // The OpenCode check is TypeScript, which the supported Node versions run as it is.
+    [fileURLToPath(new URL(checks[host], import.meta.url))],
     { stdio: "inherit", env: { ...process.env, NATIVE_CHECK_ROOT: root } },
   );
 } finally {
