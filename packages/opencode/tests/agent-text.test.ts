@@ -52,12 +52,21 @@ test("tools sharing a permission name it and its path check, primary agents firs
 
 test("only tools that take paths say how paths outside the project are checked", () => {
   const build = { id: "build", mode: "primary", permissions: [allowAll] };
-  for (const id of ["read", "shell"]) {
+  for (const id of ["read", "shell", "glob", "grep"]) {
     assert.equal(
       render({ id }, [build]),
       [always, outside, "build  Allow"].join("\n"),
     );
   }
+  // cd asks only about where it goes, so its note doesn't say "first".
+  assert.equal(
+    render({ id: "cd" }, [build]),
+    [
+      always,
+      "A directory outside the project and its worktrees is checked as external_directory.",
+      "build  Allow",
+    ].join("\n"),
+  );
   for (const id of ["websearch", "github_search"]) {
     assert.equal(render({ id }, [build]), [always, "build  Allow"].join("\n"));
   }

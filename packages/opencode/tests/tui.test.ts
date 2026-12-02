@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ScrollBoxRenderable } from "../../core/tests/opentui-double.ts";
 import { createToolInspectorServer } from "../../core/src/v2/server.ts";
+import { toolInspectorRpc } from "../../core/src/v2/rpc.ts";
 import { callOverRpc } from "../../core/tests/v2/rpc-wire.ts";
 import { type Server, fakeHost } from "../../core/tests/v2/tui-harness.ts";
 import plugin from "../src/tui.ts";
@@ -244,14 +245,35 @@ test("a tool that runs in Code Mode says how agents reach it, naming the agents 
   const none = await start(
     server({ agents: async () => ({ data: agents.slice(0, 2) }) }),
   );
-  assert.match(
-    (await openDetail(none, "github_search")).text,
-    /^Agents with Code Mode call this through execute\. No agent here is denied execute\.\nInput\n/,
+  const nobody =
+    /^Agents with Code Mode call this through execute\. No agent here gets it as a direct tool\.\nInput\n/;
+  assert.match((await openDetail(none, "github_search")).text, nobody);
+  // The fixture's explore agent, like OpenCode's own, denies everything it doesn't name. It is
+  // denied execute and this tool alike, so it gets the tool neither way and isn't named.
+  const stock = await openDetail(await start(), "github_search");
+  assert.match(stock.text, nobody);
+  assert.match(stock.text, /\nexplore {2}Deny\n/);
+  // A deny-by-default agent that is allowed this tool does get it directly.
+  const scoped = await start(
+    server({
+      agents: async () => ({
+        data: [
+          agents[0],
+          {
+            id: "search",
+            mode: "subagent",
+            permissions: [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "github_search", resource: "*", effect: "allow" },
+            ],
+          },
+        ],
+      }),
+    }),
   );
-  // The fixture's explore agent denies everything it doesn't name.
   assert.match(
-    (await openDetail(await start(), "github_search")).text,
-    /^Agents with Code Mode call this through execute\. explore is denied execute and gets it as a direct tool\.\nInput\n/,
+    (await openDetail(scoped, "github_search")).text,
+    /^Agents with Code Mode call this through execute\. search is denied execute and gets it as a direct tool\.\nInput\n/,
   );
 
   const denied = (id: string) => ({
@@ -435,7 +457,7 @@ test("when the server part doesn't answer, the loading dialog closes with a toas
         variant: "warning",
         title: "Tool Inspector",
         message:
-          "Could not read tools from OpenCode: Tool Inspector's server part didn't answer in OpenCode. If the package is in cli.json, move it to \"plugins\" in opencode.jsonc. Otherwise run /tools again, and check /plugins if this keeps happening.",
+          "Could not read tools from OpenCode: Tool Inspector's server part didn't answer. If the package is in cli.json, move it to \"plugins\" in opencode.jsonc; otherwise run /tools again.",
         duration: 10_000,
       },
     ]);
@@ -450,14 +472,15 @@ test("a failed read closes the loading dialog with a reason instead of throwing"
       { type: "failed", message: "registry closed", data: {} },
       "registry closed",
     ],
-    // The host replaces every other failure's reason before it crosses the RPC.
+    // The host logs an undeclared failure's reason and sends a generic message.
     [
       { type: "rpc.internal", message: "RPC call failed" },
-      "Tool Inspector's server part failed, and OpenCode's log has the reason.",
+      "Tool Inspector's server part failed. Search OpenCode's log for rpc=tool-inspector to see why.",
     ],
+    // An answer the host won't pass on is logged nowhere, so its message is the reason.
     [
-      { type: "rpc.invalid_output", message: "Invalid RPC output" },
-      "Tool Inspector's server part failed, and OpenCode's log has the reason.",
+      { type: "rpc.invalid_output", message: "Expected string at tools[0].id" },
+      "OpenCode didn't accept the tool list from Tool Inspector's server part: Expected string at tools[0].id",
     ],
   ];
   for (const [failure, reason] of failures) {
@@ -479,7 +502,7 @@ test("a failed read closes the loading dialog with a reason instead of throwing"
 
 /** The real server part behind the host's RPC, over a registry the test supplies. */
 async function serverPart(registry: () => Promise<unknown[]>): Promise<Server> {
-  let tools: Parameters<typeof callOverRpc>[0] | undefined;
+  let tools: Parameters<typeof callOverRpc>[1] | undefined;
   await createToolInspectorServer().setup({
     tool: { list: registry },
     rpc: {
@@ -492,7 +515,7 @@ async function serverPart(registry: () => Promise<unknown[]>): Promise<Server> {
   return server({
     async tools(input: unknown) {
       assert.ok(tools !== undefined);
-      return callOverRpc(tools, input);
+      return callOverRpc(toolInspectorRpc.methods.tools, tools, input);
     },
   });
 }
@@ -744,7 +767,7 @@ test("a location that shuts down closes its open browser and says to run /tools 
   assert.equal(host.dialog(), undefined);
   assert.deepEqual(
     host.toasts.map((toast) => [toast.variant, toast.message]),
-    [["info", "OpenCode reloaded this project, so run /tools again."]],
+    [["info", "OpenCode unloaded this project, so run /tools again."]],
   );
   // With the browser closed there is nothing to say, and another plugin's dialog stays.
   host.interrupt();
@@ -834,10 +857,24 @@ test("the current session's own permission rules apply after each agent's", asyn
 });
 
 test("a session whose rules can't be read shows every agent's access as unknown instead of guessing", async () => {
+  // A session the TUI's store doesn't hold is fetched once, and one the host doesn't have
+  // either leaves the rules unknown.
   const missing = await start(server(), {
     route: { type: "session", sessionID: "ses_gone" },
   });
   assert.match((await openDetail(missing, "shell")).text, /build {2}Unknown/);
+  assert.deepEqual(missing.synced, ["ses_gone"]);
+  const unloaded = await start(server(), {
+    route: { type: "session", sessionID: "ses_late" },
+    unloadedSessions: {
+      ses_late: {
+        id: "ses_late",
+        permissions: [{ action: "shell", resource: "*", effect: "deny" }],
+      },
+    },
+  });
+  assert.match((await openDetail(unloaded, "shell")).text, /build {2}Deny/);
+  assert.deepEqual(unloaded.synced, ["ses_late"]);
   const unreadable = await start(server(), {
     route: { type: "session", sessionID: "ses_1" },
     sessions: { ses_1: { id: "ses_1", permissions: "all" } },
@@ -954,7 +991,7 @@ test("a tool the host refuses to show says so and returns to the list", async ()
   assert.equal(host.dialog(), undefined);
 });
 
-test("a location that shuts down while a tool is opening leaves it closed", async () => {
+test("a location that shuts down while a tool is opening leaves it closed and says to run /tools again", async () => {
   const host = await start();
   await host.run();
   const chosen = list(host).choose("read");
@@ -964,7 +1001,10 @@ test("a location that shuts down while a tool is opening leaves it closed", asyn
   });
   await chosen;
   assert.equal(host.dialog(), undefined);
-  assert.deepEqual(host.toasts, []);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["info", "OpenCode unloaded this project, so run /tools again."]],
+  );
 });
 
 test("deactivating the plugin while a tool is opening leaves it closed", async () => {

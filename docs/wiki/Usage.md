@@ -14,7 +14,7 @@ OpenCode: add the package to `plugins` in `opencode.jsonc`.
 
 The one entry loads both parts of the package: a server part, which reads OpenCode's tool registry, and a TUI part with the browser. OpenCode lists its tools to server plugins only, so the package doesn't work from `cli.json`, which loads TUI parts alone. When upgrading from 0.3, remove the entry OpenCode 2 migrated from `tui.json` into `cli.json` and add the package to `plugins` in `opencode.jsonc`.
 
-If `/tools` is missing, check `/plugins` for the package, then run `opencode service restart`. If `/tools` says the server part didn't answer and the package is in `cli.json`, move it to `plugins`; otherwise run `/tools` again, since OpenCode answers the same way while it reloads a project, and check `/plugins` if it keeps happening. If it says the server part failed, OpenCode's log has the reason.
+If `/tools` is missing, check `/plugins` for the package, then run `opencode service restart`. If `/tools` says the server part didn't answer and the package is in `cli.json`, move it to `plugins`; otherwise run `/tools` again, since OpenCode answers the same way while it reloads a project, and check `/plugins` if it keeps happening. If it says the server part failed without giving a reason, search OpenCode's log for `rpc=tool-inspector`.
 
 Kilo: add the package to `plugin` in `tui.jsonc`.
 
@@ -36,11 +36,11 @@ The list has every tool registered for the current project: built-in tools, plug
 - `websearch` is offered only when a web search provider is set up.
 - An agent doesn't get a tool its permission rules deny for every input; see [Agent access](#agent-access).
 
-The first two say so under the tool's name in its detail. A tool's detail also says when agents with Code Mode call it through `execute` instead of directly, which is how plugin and MCP tools run unless they opt out. It names the agents whose rules deny `execute` outright, since they get such a tool as a direct tool. A tool that gives Code Mode its own input or description shows those in their own sections. `execute` itself isn't a registered tool, so it isn't listed.
+The first two say so under the tool's name in its detail. A tool's detail also says when agents with Code Mode call it through `execute` instead of directly, which is how plugin and MCP tools run unless they opt out. It names the agents that get the tool directly instead: those whose rules deny `execute` outright and don't deny the tool itself. A tool that gives Code Mode its own input or description shows those in their own sections. `execute` itself isn't a registered tool, so it isn't listed.
 
 Typing in the list filters by tool name, not by description.
 
-The tools are read from the OpenCode server the TUI is connected to, so with a remote server they are that server's tools. If OpenCode reloads the project while the browser is open, the browser closes and a toast says to run `/tools` again.
+The tools are read from the OpenCode server the TUI is connected to, so with a remote server they are that server's tools. If OpenCode unloads the project while the browser is open, as it does on a reload and after the project has been idle, the browser closes and a toast says to run `/tools` again.
 
 ### In Kilo
 
@@ -66,11 +66,11 @@ Agent modes aren't shown; primary agents are listed first. The host's own hidden
 
 ### In OpenCode
 
-Agents are listed by ID. Each agent's rules are the ones OpenCode reports for it, which already include its defaults and your configured `permissions`, followed by the current session's own rules; the last matching rule wins, and a call no rule matches asks. A subagent's session starts with its parent's rules, so an agent has the same access whether it runs as a primary agent or as a subagent. If the TUI doesn't have the current session's rules, every agent shows **Unknown**.
+Agents are listed by ID. Each agent's rules are the ones OpenCode reports for it, which already include its defaults and your configured `permissions`, followed by the current session's own rules; the last matching rule wins, and a call no rule matches asks. A subagent's session starts with its parent's rules, so an agent has the same access whether it runs as a primary agent or as a subagent. If the TUI can't get the current session's rules, every agent shows **Unknown**.
 
 `write` and `patch` are checked as `edit`.
 
-Every agents section starts with a note that it shows configured rules only: an approval you saved with **Always allow** can already allow a call shown as **Ask**, and a policy or plugin can still deny or change a call. Tools checked as `read`, `edit` or `shell` add that a path outside the project is checked as `external_directory` first.
+Every agents section starts with a note that it shows configured rules only: an approval you saved with **Always allow** can already allow a call shown as **Ask**, and a policy or plugin can still deny or change a call. Tools checked as `read`, `edit`, `shell`, `glob` or `grep` add that a path outside the project is checked as `external_directory` first, and `cd` that a directory outside the project and its worktrees is.
 
 ### In Kilo
 

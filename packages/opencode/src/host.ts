@@ -26,6 +26,11 @@ export const opencodeHost: Host = {
       read: outsideProject,
       edit: outsideProject,
       shell: outsideProject,
+      glob: outsideProject,
+      grep: outsideProject,
+      cd: [
+        "A directory outside the project and its worktrees is checked as external_directory.",
+      ],
     },
   },
   toolNotes: {
@@ -44,5 +49,5 @@ export const opencodeHost: Host = {
     "summary",
   ],
   serverPartHint:
-    'If the package is in cli.json, move it to "plugins" in opencode.jsonc. Otherwise run /tools again, and check /plugins if this keeps happening.',
+    'If the package is in cli.json, move it to "plugins" in opencode.jsonc; otherwise run /tools again.',
 };

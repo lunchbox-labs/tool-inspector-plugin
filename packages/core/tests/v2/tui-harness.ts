@@ -107,6 +107,8 @@ export interface FakeHost {
   toasts: Toast[];
   /** What the host's boundary caught from dialogs that failed to render. */
   crashes: unknown[];
+  /** The sessions the plugin asked the host to fetch into the TUI's store. */
+  synced: string[];
   route: { current: Route };
   location: { current: { directory: string } | undefined };
   /** How many handlers listen for an event type. */
@@ -125,6 +127,8 @@ export async function fakeHost(
     route?: Route;
     location?: { directory: string } | undefined;
     sessions?: Record<string, Record<string, unknown>>;
+    /** Sessions the host has and the TUI's store hasn't loaded, which a sync fetches. */
+    unloadedSessions?: Record<string, Record<string, unknown>>;
     /** Whether the host tracks its input mode, which tells the plugin a dialog is open. */
     mode?: boolean;
   } = {},
@@ -132,6 +136,8 @@ export async function fakeHost(
   const renderer = Object.assign(new EventEmitter(), { height: 40 });
   const toasts: Toast[] = [];
   const crashes: unknown[] = [];
+  const synced: string[] = [];
+  const sessions = { ...options.sessions };
   const handlers = new Map<string, Set<(event: unknown) => void>>();
   const route = { current: options.route ?? { type: "home" } };
   const location = {
@@ -157,11 +163,27 @@ export async function fakeHost(
       }
     }
   };
+  // The host's surfaces read reactive state in each getter, and a dialog's render runs again
+  // when anything it read changes. So a read during a render is a bug, and fails here.
+  const colours = <Group>(group: Group): Group => {
+    if (rendering !== undefined) {
+      throw new Error("the dialog's render read the theme");
+    }
+    return group;
+  };
   const theme = {
-    text: { base: "text", muted: "muted" },
-    hue: { accent: { 500: "accent" } },
-    background: { raised: { high: "raised" } },
-    scrollbar: { base: "scrollbar" },
+    get text() {
+      return colours({ base: "text", muted: "muted" });
+    },
+    get hue() {
+      return colours({ accent: { 500: "accent" } });
+    },
+    get background() {
+      return colours({ raised: { high: "raised" } });
+    },
+    get scrollbar() {
+      return colours({ base: "scrollbar" });
+    },
     surface: () => theme,
   };
   const dialog = {
@@ -270,7 +292,17 @@ export async function fakeHost(
         return () => listening.delete(handler);
       },
       session: {
-        get: (sessionID: string) => options.sessions?.[sessionID],
+        get: (sessionID: string) =>
+          Object.hasOwn(sessions, sessionID) ? sessions[sessionID] : undefined,
+        // The host fetches the session into its store, or fails when there is none.
+        async sync(sessionID: string) {
+          synced.push(sessionID);
+          const unloaded = options.unloadedSessions ?? {};
+          if (!Object.hasOwn(unloaded, sessionID)) {
+            throw new Error(`Session not found: ${sessionID}`);
+          }
+          sessions[sessionID] = unloaded[sessionID];
+        },
       },
       location: {
         default: () => ({ directory: "/project" }),
@@ -302,6 +334,7 @@ export async function fakeHost(
     context,
     toasts,
     crashes,
+    synced,
     route,
     location,
     settle,

@@ -12,11 +12,28 @@ function viewContext() {
   const renderer = Object.assign(new EventEmitter(), { height: 40 });
   const layers: (() => Layer)[] = [];
   const surfaces: string[] = [];
+  const state = { rendering: false };
+  // As in the host, each group of colours is read through a getter that subscribes the reader,
+  // so reading one while the dialog renders would run the render again on a theme change.
+  const colours = <Group>(group: Group): Group => {
+    if (state.rendering) {
+      throw new Error("the render read the theme");
+    }
+    return group;
+  };
   const theme = {
-    text: { base: "text", muted: "muted" },
-    hue: { accent: { 500: "accent" } },
-    background: { raised: { high: "raised" } },
-    scrollbar: { base: "scrollbar" },
+    get text() {
+      return colours({ base: "text", muted: "muted" });
+    },
+    get hue() {
+      return colours({ accent: { 500: "accent" } });
+    },
+    get background() {
+      return colours({ raised: { high: "raised" } });
+    },
+    get scrollbar() {
+      return colours({ base: "scrollbar" });
+    },
   };
   const context = {
     renderer,
@@ -32,8 +49,20 @@ function viewContext() {
       },
     },
   } as unknown as Plugin.Context;
-  return { context, renderer, layers, surfaces };
+  /** Prepares a detail, then renders it as the host does, inside its dialog. */
+  const show = async (shown: Parameters<DetailRenderer>[0]) => {
+    const render = (await createDetailView(context))(shown);
+    state.rendering = true;
+    try {
+      return render();
+    } finally {
+      state.rendering = false;
+    }
+  };
+  return { context, renderer, layers, surfaces, state, show };
 }
+
+type DetailRenderer = Awaited<ReturnType<typeof createDetailView>>;
 
 const detail = {
   title: "read",
@@ -57,10 +86,8 @@ function parts(element: unknown) {
 }
 
 test("the view fits short details and keeps long ones within the terminal", async () => {
-  const { context, renderer, surfaces } = viewContext();
-  const { element, scroll, body } = parts(
-    (await createDetailView(context))(detail)(),
-  );
+  const { renderer, surfaces, show } = viewContext();
+  const { element, scroll, body } = parts(await show(detail));
   assert.deepEqual(detailText(element), {
     title: "read",
     text: [
@@ -87,10 +114,8 @@ test("the view fits short details and keeps long ones within the terminal", asyn
 });
 
 test("the view's keys scroll it while a dialog is open, and stop once it is gone", async () => {
-  const { context, layers } = viewContext();
-  const { element, scroll } = parts(
-    (await createDetailView(context))(detail)(),
-  );
+  const { layers, show } = viewContext();
+  const { element, scroll } = parts(await show(detail));
   assert.equal(layers.length, 1);
   const layer = layers[0]();
   assert.equal(layer.mode, "modal");
@@ -119,10 +144,8 @@ test("the view's keys scroll it while a dialog is open, and stop once it is gone
 });
 
 test("a late layout or resize leaves a closed view alone", async () => {
-  const { context, renderer } = viewContext();
-  const { element, scroll, body } = parts(
-    (await createDetailView(context))(detail)(),
-  );
+  const { renderer, show } = viewContext();
+  const { element, scroll, body } = parts(await show(detail));
   const fit = body.onSizeChange;
   element.destroyRecursively();
   const height = scroll.height;
@@ -132,17 +155,14 @@ test("a late layout or resize leaves a closed view alone", async () => {
   assert.equal(scroll.height, height);
 });
 
-test("the dialog's colours are read before the host renders the view, so a theme change can't re-run the render", async () => {
-  const { context, layers, surfaces } = viewContext();
+test("the dialog's colours are copied out before the host renders the view, so a theme change can't re-run the render", async () => {
+  const { context, layers, surfaces, state } = viewContext();
   const render = (await createDetailView(context))(detail);
   assert.deepEqual(surfaces, ["dialog"]);
   assert.equal(layers.length, 0);
-  // Whatever the host's render reads decides when it runs again; it must not read the theme.
-  Object.defineProperty(context, "theme", {
-    get() {
-      throw new Error("the render read the theme");
-    },
-  });
+  // Whatever the host's render reads decides when it runs again. The surface's getters throw
+  // while rendering, so the view can only be built from the values copied beforehand.
+  state.rendering = true;
   assert.ok(render() instanceof BoxRenderable);
   assert.equal(layers.length, 1);
   assert.deepEqual(surfaces, ["dialog"]);

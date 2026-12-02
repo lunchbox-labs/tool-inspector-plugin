@@ -24,8 +24,6 @@ const dialogMode = "modal";
  * location is closing or reloading (upstream `packages/core/src/rpc.ts`).
  */
 const noAnswerErrors = new Set(["rpc.unavailable", "rpc.method_not_found"]);
-/** The host's own failures, whose message it replaces with a generic one. */
-const hostFailureErrors = new Set(["rpc.internal", "rpc.invalid_output"]);
 /** Stands in for session rules that couldn't be read; anything but a rule list reads as unknown. */
 const unreadableRules = "unreadable";
 
@@ -52,7 +50,7 @@ interface ToolCatalog {
    * The listed agents whose rules deny `execute` for every input, which get Code Mode tools as
    * direct tools. Undefined when the agents or some agent's rules couldn't be read.
    */
-  withoutCodeMode: readonly string[] | undefined;
+  deniedExecute: readonly string[] | undefined;
 }
 
 function currentSessionId(context: Context): string | undefined {
@@ -88,16 +86,24 @@ async function readTools(
     if (typeof type === "string" && noAnswerErrors.has(type)) {
       throw new Error(
         [
-          `Tool Inspector's server part didn't answer in ${host.name}.`,
+          "Tool Inspector's server part didn't answer.",
           ...(host.serverPartHint === undefined ? [] : [host.serverPartHint]),
         ].join(" "),
         { cause: error },
       );
     }
-    if (typeof type === "string" && hostFailureErrors.has(type)) {
-      // The host logs the reason and sends only a generic message.
+    if (type === "rpc.internal") {
+      // The host sends a generic message and writes the reason to its own log, in an entry
+      // with the RPC's id (upstream `packages/core/src/rpc.ts`).
       throw new Error(
-        `Tool Inspector's server part failed, and ${host.name}'s log has the reason.`,
+        `Tool Inspector's server part failed. Search ${host.name}'s log for rpc=${toolInspectorRpc.id} to see why.`,
+        { cause: error },
+      );
+    }
+    if (type === "rpc.invalid_output") {
+      // The host logs nothing for this one; its message is the reason.
+      throw new Error(
+        `${host.name} didn't accept the tool list from Tool Inspector's server part: ${errorText(error)}`,
         { cause: error },
       );
     }
@@ -145,15 +151,20 @@ async function readAgents(
 
 /**
  * The current session's own permission rules, which the host applies after each agent's. A
- * session the host can't give is not a session without rules, so its rules read as unknown.
+ * session the TUI's store doesn't hold is fetched once. One the host still can't give is not a
+ * session without rules, so its rules read as unknown.
  */
-function sessionPermissions(context: Context): unknown {
+async function sessionPermissions(context: Context): Promise<unknown> {
   const sessionId = currentSessionId(context);
   if (sessionId === undefined) {
     return [];
   }
   try {
-    const session = context.data.session.get(sessionId);
+    let session = context.data.session.get(sessionId);
+    if (session === undefined) {
+      await context.data.session.sync(sessionId);
+      session = context.data.session.get(sessionId);
+    }
     return session === undefined
       ? unreadableRules
       : (session.permissions ?? []);
@@ -162,8 +173,8 @@ function sessionPermissions(context: Context): unknown {
   }
 }
 
-/** The agents a tool's detail lists whose rules deny `execute` outright. */
-function agentsWithoutCodeMode(
+/** The agents whose rules deny `execute` outright, or nothing when the rules can't be read. */
+function agentsDeniedExecute(
   agents: unknown,
   options: Parameters<typeof resolveToolAgentAccess>[2],
 ): string[] | undefined {
@@ -190,16 +201,26 @@ function nameList(names: readonly string[]): string {
 }
 
 /** How agents reach a tool that runs in Code Mode. */
-function codeModeNote(withoutCodeMode: readonly string[] | undefined): string {
+function codeModeNote(
+  deniedExecute: readonly string[] | undefined,
+  access: ToolAgentAccess | undefined,
+): string {
   const how = "Agents with Code Mode call this through execute.";
-  if (withoutCodeMode === undefined) {
+  if (deniedExecute === undefined) {
     return `${how} Agents denied execute get it as a direct tool.`;
   }
-  if (withoutCodeMode.length === 0) {
-    return `${how} No agent here is denied execute.`;
+  // An agent the tool itself is withheld from gets it neither way, so it isn't named.
+  const withheld = new Set(
+    access?.agents
+      .filter((agent) => agent.offeredToModel === false)
+      .map((agent) => agent.agent),
+  );
+  const direct = deniedExecute.filter((agent) => !withheld.has(agent));
+  if (direct.length === 0) {
+    return `${how} No agent here gets it as a direct tool.`;
   }
-  const one = withoutCodeMode.length === 1;
-  return `${how} ${nameList(withoutCodeMode)} ${one ? "is" : "are"} denied execute and ${one ? "gets" : "get"} it as a direct tool.`;
+  const one = direct.length === 1;
+  return `${how} ${nameList(direct)} ${one ? "is" : "are"} denied execute and ${one ? "gets" : "get"} it as a direct tool.`;
 }
 
 async function readCatalog(
@@ -218,11 +239,11 @@ async function readCatalog(
   const tools = await readTools(host, context, location, signal);
   const agents = await agentsRead;
   let access: Map<string, ToolAgentAccess> | undefined;
-  let withoutCodeMode: string[] | undefined;
+  let deniedExecute: string[] | undefined;
   if (agents !== undefined) {
     try {
       const options = {
-        sessionPermissions: sessionPermissions(context),
+        sessionPermissions: await sessionPermissions(context),
         nativeAgents: host.nativeAgents,
       };
       access = new Map(
@@ -231,7 +252,7 @@ async function readCatalog(
           item,
         ]),
       );
-      withoutCodeMode = agentsWithoutCodeMode(agents, options);
+      deniedExecute = agentsDeniedExecute(agents, options);
     } catch (error) {
       agentsFailure = errorText(error);
     }
@@ -239,7 +260,7 @@ async function readCatalog(
   return {
     tools,
     access,
-    withoutCodeMode,
+    deniedExecute,
     agentsNotice:
       access === undefined
         ? `Could not read ${host.name}'s agents (${agentsFailure ?? "no reason given"}), so tool details don't show which agents can use each tool.`
@@ -273,6 +294,8 @@ function registerToolBrowser(host: Host, context: Context): () => void {
   /** Each displayed dialog gets a revision, so stale close notices and late reads are ignored. */
   let revision = 0;
   let showing = false;
+  /** The revision a chosen tool is waiting under, while no dialog is shown for it yet. */
+  let opening: number | undefined;
   /** The read behind the loading dialog, aborted once anything replaces that dialog. */
   let activeRead: AbortController | undefined;
 
@@ -360,7 +383,9 @@ function registerToolBrowser(host: Host, context: Context): () => void {
         Object.hasOwn(host.toolNotes, tool.id)
           ? host.toolNotes[tool.id]
           : []),
-        ...(tool.codeMode ? [codeModeNote(catalog.withoutCodeMode)] : []),
+        ...(tool.codeMode
+          ? [codeModeNote(catalog.deniedExecute, catalog.access?.get(tool.id))]
+          : []),
       ];
       const detail = toolDetail(
         host,
@@ -374,7 +399,12 @@ function registerToolBrowser(host: Host, context: Context): () => void {
           description: tool.codeModeDescription,
         },
       );
+      opening = opened;
       const prepare = await detailView();
+      const waited = opening === opened;
+      if (waited) {
+        opening = undefined;
+      }
       // The host removed the list when the tool was chosen, so an open dialog is someone else's.
       if (opened !== revision || !sameView() || dialogOpen()) {
         return;
@@ -531,13 +561,14 @@ function registerToolBrowser(host: Host, context: Context): () => void {
       },
     ],
   }));
-  // A location shuts down when its configuration is reloaded, which can change its tools.
+  // A location shuts down when its configuration is reloaded, which can change its tools, and
+  // when the host unloads it for being idle.
   const stopWatching = context.data.on("location.shutdown", (event) => {
     if (event.location?.directory === currentLocation(context).directory) {
-      if (showing) {
+      if (showing || opening === revision) {
         toast(
           "info",
-          `${host.name} reloaded this project, so run /tools again.`,
+          `${host.name} unloaded this project, so run /tools again.`,
         );
       }
       invalidate();

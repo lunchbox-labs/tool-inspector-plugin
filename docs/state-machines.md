@@ -63,7 +63,7 @@ OpenCode's dialogs differ from the OpenCode 1 API's in ways the controller follo
 - Escape or Enter on the alert, or another dialog replacing it, settles the alert, which aborts the read. Its late result is dropped and a late failure stays silent.
 - Choosing a tool settles the list, which the host has already removed, so no dialog is shown while the tool opens. The tool's detail shows once the detail view is ready, for the same revision and view. If the view changed while it waited, the location shut down, the plugin was deactivated or another dialog opened, nothing is shown. If the detail can't be prepared or the host refuses to show it, a toast names the tool and the list comes back on it. If the detail crashes while the host renders it, the host reports the crash and clears the dialog, which returns to the list like any other close. Choosing after the view changed closes with a toast to run `/tools` again.
 - Closing the detail, including another dialog replacing it, queues a microtask that shows the list again on the same tool when the revision is unchanged, the host isn't in its `modal` input mode (no dialog is open) and the view is the same; otherwise the browser stays closed. A host that doesn't report its input mode counts as having no dialog open.
-- `location.shutdown` for this directory closes any plugin dialog, with a toast to run `/tools` again when one was showing, and stops a tool that was about to open. Deactivating the plugin does the same without a toast. Neither touches another plugin's dialog.
+- `location.shutdown` for this directory, which the host sends when it reloads the project and when it unloads it for being idle, closes any plugin dialog and stops a tool that was about to open, with a toast to run `/tools` again in both cases. Deactivating the plugin does the same without a toast. Neither touches another plugin's dialog.
 
 ```mermaid
 stateDiagram-v2
@@ -84,7 +84,8 @@ stateDiagram-v2
     Opening --> Detail: detail view ready, revision and view unchanged
     Opening --> List: detail couldn't be prepared or host refused to show it, toast
     Opening --> Idle: view changed or another dialog opened while waiting
-    Opening --> Idle: location shut down or plugin deactivated while waiting
+    Opening --> Idle: location shut down while waiting, toast
+    Opening --> Idle: plugin deactivated while waiting
     Opening --> Loading: /tools while waiting
     Detail --> Returning: Escape, Enter on a plain-text detail, replaced by another dialog, or cleared after a render crash
     Detail --> Idle: location shut down, toast, or plugin deactivated
@@ -96,17 +97,17 @@ stateDiagram-v2
 
 Each `/tools` read in `packages/core/src/v2/tui.ts` calls the server part's `tools` method for the current location's directory, or the host's default location when the TUI has none, while `readAgents` asks for the same directory's agents in parallel. Both name the location by directory alone, which is what the host's server resolves it by.
 
-- If the host answers `rpc.unavailable` or `rpc.method_not_found`, the read fails with a message that the server part didn't answer and the profile's hint. The host answers that way when no plugin serves the RPC and also while it closes or reloads the location, so the hint covers both.
-- If the call fails with the server part's declared error, the read fails with its reason. If the host answers `rpc.internal` or `rpc.invalid_output`, it has withheld the reason, and the read fails with a message that the server part failed and the host's log has the reason.
+- If the host answers `rpc.unavailable` or `rpc.method_not_found`, the read fails with a message that the server part didn't answer and the profile's hint, which is short enough for a toast. The host answers that way when no plugin serves the RPC and also while it closes or reloads the location, so the hint covers both.
+- If the call fails with the server part's declared error, the read fails with its reason. If the host answers `rpc.internal`, it has written the reason to its own log, in an entry with `rpc=tool-inspector`, and withheld it from the caller, and the read fails with a message that says to search the log for that. If it answers `rpc.invalid_output`, it has logged nothing and its message is the reason, which the read fails with.
 - Any other failure, or an answer that isn't a tool list, fails the read with its reason.
-- Tools are listed by name. One whose input the server part couldn't convert shows that reason in place of its fields. A tool's detail starts with the profile's notes for that tool and, for a tool that runs in Code Mode, a note naming the agents whose rules deny `execute` outright, or saying that such agents get it directly when the agents' rules are unknown. Code Mode's own input and description, where a tool has them, are further sections.
-- `readAgents` and `resolveToolAgentAccess` in `packages/core/src/v2/access.ts` add each tool's agent access, applying the current session's own rules after each agent's. Outside a session there are no session rules. A session the host's store doesn't hold, or one whose read throws, isn't a session without rules: its rules are unknown, which makes every agent's access unknown. If the agents can't be read, the detail leaves out its Agents section and a notice says why.
+- Tools are listed by name. One whose input the server part couldn't convert shows that reason in place of its fields. A tool's detail starts with the profile's notes for that tool and, for a tool that runs in Code Mode, a note naming the agents that get it as a direct tool: those whose rules deny `execute` outright and don't withhold the tool itself. When there are none it says so, and when the agents' rules are unknown it says that agents denied `execute` get it directly. Code Mode's own input and description, where a tool has them, are further sections.
+- `readAgents` and `resolveToolAgentAccess` in `packages/core/src/v2/access.ts` add each tool's agent access, applying the current session's own rules after each agent's. Outside a session there are no session rules. A session the TUI's store doesn't hold is fetched once with the host's session sync. One that still isn't there, or whose read or sync throws, isn't a session without rules: its rules are unknown, which makes every agent's access unknown. If the agents can't be read, the detail leaves out its Agents section and a notice says why.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Reading: tools and agents requested
     Reading --> Failed: server part didn't answer, with the hint
-    Reading --> Failed: server part failed, with its reason or pointing at the host's log
+    Reading --> Failed: server part failed, with its reason or, for a failure the host logged instead, pointing at its log
     Reading --> Failed: tools request failed otherwise or isn't a tool list
     Reading --> JoinAgents: tool list read
     JoinAgents --> WithAgents: agents read, session rules applied or unknown
@@ -132,11 +133,11 @@ stateDiagram-v2
 
 ### Detail view instance
 
-Each detail is prepared before the host renders it: the view from `createDetailView` reads the dialog's theme colours once and returns the render callback. The host runs a dialog's render again whenever something reactive it read changes, so the render reads nothing of the kind, and an open detail keeps the colours it opened with. The render builds a scroll view while the host renders the dialog, registers its scroll keys in a keymap layer for the host's `modal` input mode, and refits on layout and on resize. Nothing is focused and there is no timer: an open dialog puts the host in `modal` mode, where the layer's keys apply. The host removes the layer with the dialog that rendered it, and the layer is also disabled once its view is destroyed. Destroying the view removes its resize listener, and a late layout or resize leaves it alone.
+Each detail is prepared before the host renders it: the view from `createDetailView` copies the five colours it uses out of the dialog's theme surface, as plain values, and returns the render callback. The surface's colour groups are reactive getters, and the host runs a dialog's render again whenever something reactive it read changes, so the render reads only the copied values, and an open detail keeps the colours it opened with. The render builds a scroll view while the host renders the dialog, registers its scroll keys in a keymap layer for the host's `modal` input mode, and refits on layout and on resize. Nothing is focused and there is no timer: an open dialog puts the host in `modal` mode, where the layer's keys apply. The host removes the layer with the dialog that rendered it, and the layer is also disabled once its view is destroyed. Destroying the view removes its resize listener, and a late layout or resize leaves it alone.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Prepared: theme colours read
+    [*] --> Prepared: theme colours copied
     Prepared --> Shown: rendered in the dialog, keys and resize listener registered
     Prepared --> [*]: never shown
     Shown --> Shown: scroll keys, layout, resize

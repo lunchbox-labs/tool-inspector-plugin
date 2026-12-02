@@ -184,8 +184,9 @@ test("each module loads once per list, and a failed load is reported per tool an
 });
 
 interface Handlers {
-  tools: Parameters<typeof callOverRpc>[0];
+  tools: Parameters<typeof callOverRpc>[1];
 }
+const toolsMethod = toolInspectorRpc.methods.tools;
 
 function serverContext(list: () => Promise<unknown[]>) {
   const registrations: {
@@ -220,7 +221,7 @@ test("the server part serves the tool list over its RPC until the plugin is unlo
   const cleanup = await plugin.setup(context);
   assert.equal(registrations.length, 1);
   assert.equal(registrations[0].contract, toolInspectorRpc);
-  const call = () => callOverRpc(registrations[0].handlers.tools);
+  const call = () => callOverRpc(toolsMethod, registrations[0].handlers.tools);
   const read = {
     id: "read",
     description: "Reads a file.",
@@ -264,7 +265,7 @@ test("a registry that can't be read fails the call with its reason as a declared
   );
   await createToolInspectorServer().setup(context);
   await assert.rejects(
-    callOverRpc(registrations[0].handlers.tools),
+    callOverRpc(toolsMethod, registrations[0].handlers.tools),
     (error) => {
       assert.deepEqual(error, {
         type: "failed",
@@ -273,6 +274,73 @@ test("a registry that can't be read fails the call with its reason as a declared
       });
       return true;
     },
+  );
+});
+
+test("the host passes on only what the contract declares, so the tests' RPC does too", async () => {
+  interface Call {
+    error: (type: string, message: string, data?: unknown) => unknown;
+  }
+  const answer = (handler: (call: Call) => unknown, input?: unknown) =>
+    callOverRpc(
+      toolsMethod,
+      (_input: never, call: never) => Promise.resolve(handler(call)),
+      input,
+    );
+  const internal = { type: "rpc.internal", message: "RPC call failed" };
+  const rejectsWith = (call: Promise<unknown>, expected: unknown) =>
+    assert.rejects(call, (error) => {
+      assert.deepEqual(error, expected);
+      return true;
+    });
+  const rejectsAs = (call: Promise<unknown>, type: string) =>
+    assert.rejects(call, (error) => {
+      assert.ok(typeof error === "object" && error !== null);
+      assert.equal(Reflect.get(error, "type"), type);
+      assert.match(String(Reflect.get(error, "message")), /Expected|Missing/);
+      return true;
+    });
+  // A declared error needs data that fits its schema, an object here. Without it the host
+  // treats the error as a bug in the handler.
+  await rejectsWith(
+    answer((call) => call.error("failed", "registry closed")),
+    internal,
+  );
+  await rejectsWith(
+    answer((call) => call.error("unlisted", "registry closed", {})),
+    internal,
+  );
+  await rejectsWith(
+    answer(() => {
+      throw new Error("registry closed");
+    }),
+    internal,
+  );
+  await rejectsWith(
+    answer((call) => call.error("failed", "registry closed", {})),
+    { type: "failed", message: "registry closed", data: {} },
+  );
+  // An answer that doesn't fit the contract is refused with what is wrong with it.
+  const read = {
+    id: "read",
+    description: "",
+    permission: "read",
+    codeMode: false,
+  };
+  for (const output of [
+    undefined,
+    { tools: [{ id: "read" }] },
+    { tools: [{ ...read, inputError: undefined }] },
+  ]) {
+    await rejectsAs(
+      answer(() => output),
+      "rpc.invalid_output",
+    );
+  }
+  assert.deepEqual(await answer(() => ({ tools: [read] })), { tools: [read] });
+  await rejectsAs(
+    answer(() => ({ tools: [] }), "text"),
+    "rpc.invalid_input",
   );
 });
 

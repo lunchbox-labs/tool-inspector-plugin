@@ -12,6 +12,17 @@ export type DialogElement = ReturnType<
   Parameters<Plugin.Context["ui"]["dialog"]["show"]>[0]
 >;
 
+type Surface = ReturnType<Plugin.Context["theme"]["surface"]>;
+
+/** The colours a view uses, as plain values that reading doesn't subscribe to. */
+interface Colours {
+  text: Surface["text"]["base"];
+  muted: Surface["text"]["muted"];
+  accent: Surface["hue"]["accent"][500];
+  track: Surface["background"]["raised"]["high"];
+  thumb: Surface["scrollbar"]["base"];
+}
+
 /** Renders a tool's detail sections in a keyboard-scrollable box inside the host's dialog frame. */
 export async function createDetailView(context: Plugin.Context) {
   // The host supplies its shared runtime; importing this entrypoint stays Node-safe.
@@ -24,15 +35,12 @@ export async function createDetailView(context: Plugin.Context) {
     TextRenderable,
   } = await import("@opentui/core");
 
-  function buildView(
-    detail: ToolDetail,
-    theme: ReturnType<Plugin.Context["theme"]["surface"]>,
-  ): DialogElement {
+  function buildView(detail: ToolDetail, colours: Colours): DialogElement {
     const { renderer } = context;
-    const toneColours: Record<TextTone, typeof theme.text.base> = {
-      plain: theme.text.base,
-      name: theme.text.base,
-      muted: theme.text.muted,
+    const toneColours: Record<TextTone, Colours["text"]> = {
+      plain: colours.text,
+      name: colours.text,
+      muted: colours.muted,
     };
     const styled = (lines: readonly TextLine[]) =>
       new StyledText(
@@ -62,7 +70,7 @@ export async function createDetailView(context: Plugin.Context) {
     view.add(
       new TextRenderable(renderer, {
         content: detail.title,
-        fg: theme.text.base,
+        fg: colours.text,
         attributes: TextAttributes.BOLD,
         selectable: false,
       }),
@@ -75,7 +83,7 @@ export async function createDetailView(context: Plugin.Context) {
       body.add(
         new TextRenderable(renderer, {
           content: detail.subtitle,
-          fg: theme.text.muted,
+          fg: colours.muted,
           wrapMode: "word",
         }),
       );
@@ -85,7 +93,7 @@ export async function createDetailView(context: Plugin.Context) {
       block.add(
         new TextRenderable(renderer, {
           content: section.heading,
-          fg: theme.hue.accent[500],
+          fg: colours.accent,
           attributes: TextAttributes.BOLD,
           selectable: false,
         }),
@@ -93,7 +101,7 @@ export async function createDetailView(context: Plugin.Context) {
       block.add(
         new TextRenderable(renderer, {
           content: styled(section.lines),
-          fg: theme.text.base,
+          fg: colours.text,
           wrapMode: "word",
         }),
       );
@@ -109,8 +117,8 @@ export async function createDetailView(context: Plugin.Context) {
       verticalScrollbarOptions: {
         paddingLeft: 1,
         trackOptions: {
-          backgroundColor: theme.background.raised.high,
-          foregroundColor: theme.scrollbar.base,
+          backgroundColor: colours.track,
+          foregroundColor: colours.thumb,
         },
       },
     });
@@ -126,7 +134,7 @@ export async function createDetailView(context: Plugin.Context) {
     view.add(
       new TextRenderable(renderer, {
         content: "↑/↓ scroll · pgup/pgdn page · home/end · esc back",
-        fg: theme.text.muted,
+        fg: colours.muted,
         selectable: false,
       }),
     );
@@ -159,9 +167,17 @@ export async function createDetailView(context: Plugin.Context) {
    * owns the view's key bindings.
    */
   return (detail: ToolDetail): (() => DialogElement) => {
-    // The host's theme is reactive. Reading it here, outside the dialog's render, keeps a theme
-    // change from re-running the render, which would build a second view and key layer.
-    const theme = context.theme.surface("dialog");
-    return () => buildView(detail, theme);
+    // The host's theme is reactive down to each group of colours a surface returns, and the host
+    // re-runs a dialog's render when anything it read changes, which would build a second view
+    // and key layer. So the colours are copied out here, before the render, as plain values.
+    const surface = context.theme.surface("dialog");
+    const colours: Colours = {
+      text: surface.text.base,
+      muted: surface.text.muted,
+      accent: surface.hue.accent[500],
+      track: surface.background.raised.high,
+      thumb: surface.scrollbar.base,
+    };
+    return () => buildView(detail, colours);
   };
 }

@@ -81,12 +81,15 @@ test("leaving the session while a tool opens leaves it closed", async () => {
   assert.deepEqual(host.toasts, []);
 });
 
-test("a location that shuts down while a tool's view loads leaves the tool closed", async () => {
+test("a location that shuts down while a tool's view loads leaves the tool closed and says to run /tools again", async () => {
   const host = await opening();
   host.emit("location.shutdown", { location: { directory: "/project" } });
   await loaded(host);
   assert.equal(host.dialog(), undefined);
-  assert.deepEqual(host.toasts, []);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["info", "OpenCode unloaded this project, so run /tools again."]],
+  );
 });
 
 test("deactivating the plugin while a tool's view loads leaves the tool closed", async () => {
