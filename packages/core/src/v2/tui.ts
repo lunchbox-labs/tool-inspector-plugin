@@ -19,11 +19,15 @@ type DetailRenderer = Awaited<ReturnType<typeof createDetailView>>;
 const toastTitle = "Tool Inspector";
 /** The input mode the host is in while any dialog is open. */
 const dialogMode = "modal";
-/** What the host answers when no plugin serves the tool list. */
-const missingServerErrors = new Set([
-  "rpc.unavailable",
-  "rpc.method_not_found",
-]);
+/**
+ * What the host answers when nothing serves the tool list: the server part isn't loaded, or the
+ * location is closing or reloading (upstream `packages/core/src/rpc.ts`).
+ */
+const noAnswerErrors = new Set(["rpc.unavailable", "rpc.method_not_found"]);
+/** The host's own failures, whose message it replaces with a generic one. */
+const hostFailureErrors = new Set(["rpc.internal", "rpc.invalid_output"]);
+/** Stands in for session rules that couldn't be read; anything but a rule list reads as unknown. */
+const unreadableRules = "unreadable";
 
 interface CatalogTool extends BrowsableTool {
   /** The permission action the host checks for the tool. */
@@ -32,6 +36,10 @@ interface CatalogTool extends BrowsableTool {
   codeMode: boolean;
   /** Why the server part couldn't describe the input. */
   inputError: string | undefined;
+  /** The input and description Code Mode presents instead, for a tool that declares them. */
+  codeModeInput: unknown;
+  codeModeInputError: string | undefined;
+  codeModeDescription: string | undefined;
 }
 
 interface ToolCatalog {
@@ -40,6 +48,11 @@ interface ToolCatalog {
   access: ReadonlyMap<string, ToolAgentAccess> | undefined;
   /** Why tool details leave out agents, shown once as a toast. */
   agentsNotice: string | undefined;
+  /**
+   * The listed agents whose rules deny `execute` for every input, which get Code Mode tools as
+   * direct tools. Undefined when the agents or some agent's rules couldn't be read.
+   */
+  withoutCodeMode: readonly string[] | undefined;
 }
 
 function currentSessionId(context: Context): string | undefined {
@@ -49,6 +62,14 @@ function currentSessionId(context: Context): string | undefined {
 
 function currentLocation(context: Context): Location {
   return context.location ?? context.data.location.default();
+}
+
+/**
+ * How a request names a location. The server resolves it by directory alone
+ * (upstream `packages/server/src/location.ts`), for the RPC and the agent list alike.
+ */
+function locationRef(location: Location): { directory: string } {
+  return { directory: location.directory };
 }
 
 async function readTools(
@@ -61,18 +82,26 @@ async function readTools(
   try {
     output = await context.client
       .rpc(toolInspectorRpc)
-      .tools({}, { location, signal });
+      .tools({}, { location: locationRef(location), signal });
   } catch (error) {
     const type = field(error, "type");
-    if (typeof type === "string" && missingServerErrors.has(type)) {
+    if (typeof type === "string" && noAnswerErrors.has(type)) {
       throw new Error(
         [
-          `Tool Inspector's server part isn't running in ${host.name}.`,
+          `Tool Inspector's server part didn't answer in ${host.name}.`,
           ...(host.serverPartHint === undefined ? [] : [host.serverPartHint]),
         ].join(" "),
         { cause: error },
       );
     }
+    if (typeof type === "string" && hostFailureErrors.has(type)) {
+      // The host logs the reason and sends only a generic message.
+      throw new Error(
+        `Tool Inspector's server part failed, and ${host.name}'s log has the reason.`,
+        { cause: error },
+      );
+    }
+    // The server part's own failure carries its reason as the message.
     throw error;
   }
   const tools = listedTools(output);
@@ -88,6 +117,9 @@ async function readTools(
       permission: tool.permission,
       codeMode: tool.codeMode,
       inputError: tool.inputError,
+      codeModeInput: tool.codeModeInput,
+      codeModeInputError: tool.codeModeInputError,
+      codeModeDescription: tool.codeModeDescription,
     });
   }
   return [...byId.values()].sort((left, right) =>
@@ -101,7 +133,7 @@ async function readAgents(
   signal: AbortSignal,
 ): Promise<unknown[]> {
   const response: unknown = await context.client.agent.list(
-    { location: { directory: location.directory } },
+    { location: locationRef(location) },
     { signal },
   );
   const agents = field(response, "data");
@@ -111,17 +143,63 @@ async function readAgents(
   return agents as unknown[];
 }
 
-/** The current session's own permission rules, which the host applies after each agent's. */
+/**
+ * The current session's own permission rules, which the host applies after each agent's. A
+ * session the host can't give is not a session without rules, so its rules read as unknown.
+ */
 function sessionPermissions(context: Context): unknown {
   const sessionId = currentSessionId(context);
   if (sessionId === undefined) {
     return [];
   }
   try {
-    return context.data.session.get(sessionId)?.permissions ?? [];
+    const session = context.data.session.get(sessionId);
+    return session === undefined
+      ? unreadableRules
+      : (session.permissions ?? []);
   } catch {
-    return [];
+    return unreadableRules;
   }
+}
+
+/** The agents a tool's detail lists whose rules deny `execute` outright. */
+function agentsWithoutCodeMode(
+  agents: unknown,
+  options: Parameters<typeof resolveToolAgentAccess>[2],
+): string[] | undefined {
+  const [execute] = resolveToolAgentAccess(
+    [{ id: "execute", permission: "execute" }],
+    agents,
+    options,
+  );
+  const listed = execute.agents.filter(
+    (agent) => !(agent.native && agent.hidden),
+  );
+  if (listed.some((agent) => agent.offeredToModel === undefined)) {
+    return undefined;
+  }
+  return listed
+    .filter((agent) => agent.offeredToModel === false)
+    .map((agent) => agent.agent);
+}
+
+function nameList(names: readonly string[]): string {
+  return names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+}
+
+/** How agents reach a tool that runs in Code Mode. */
+function codeModeNote(withoutCodeMode: readonly string[] | undefined): string {
+  const how = "Agents with Code Mode call this through execute.";
+  if (withoutCodeMode === undefined) {
+    return `${how} Agents denied execute get it as a direct tool.`;
+  }
+  if (withoutCodeMode.length === 0) {
+    return `${how} No agent here is denied execute.`;
+  }
+  const one = withoutCodeMode.length === 1;
+  return `${how} ${nameList(withoutCodeMode)} ${one ? "is" : "are"} denied execute and ${one ? "gets" : "get"} it as a direct tool.`;
 }
 
 async function readCatalog(
@@ -140,14 +218,20 @@ async function readCatalog(
   const tools = await readTools(host, context, location, signal);
   const agents = await agentsRead;
   let access: Map<string, ToolAgentAccess> | undefined;
+  let withoutCodeMode: string[] | undefined;
   if (agents !== undefined) {
     try {
+      const options = {
+        sessionPermissions: sessionPermissions(context),
+        nativeAgents: host.nativeAgents,
+      };
       access = new Map(
-        resolveToolAgentAccess(tools, agents, {
-          sessionPermissions: sessionPermissions(context),
-          nativeAgents: host.nativeAgents,
-        }).map((item) => [item.tool, item]),
+        resolveToolAgentAccess(tools, agents, options).map((item) => [
+          item.tool,
+          item,
+        ]),
       );
+      withoutCodeMode = agentsWithoutCodeMode(agents, options);
     } catch (error) {
       agentsFailure = errorText(error);
     }
@@ -155,6 +239,7 @@ async function readCatalog(
   return {
     tools,
     access,
+    withoutCodeMode,
     agentsNotice:
       access === undefined
         ? `Could not read ${host.name}'s agents (${agentsFailure ?? "no reason given"}), so tool details don't show which agents can use each tool.`
@@ -248,7 +333,12 @@ function registerToolBrowser(host: Host, context: Context): () => void {
       sessionId === currentSessionId(context);
   };
 
-  /** Whether the host shows a dialog, its own or any plugin's. */
+  /**
+   * Whether the host shows a dialog, its own or any plugin's. The host pushes its `modal` input
+   * mode for as long as its dialog stack isn't empty (upstream `packages/tui/src/ui/dialog.tsx`).
+   * Its other modes (menus, autocomplete, the composer's) belong to the prompt, which a dialog
+   * covers, so none is expected above `modal`; if one were, this would read as no dialog open.
+   */
   const dialogOpen = () => {
     try {
       return context.keymap.mode.current() === dialogMode;
@@ -261,22 +351,35 @@ function registerToolBrowser(host: Host, context: Context): () => void {
     async detail(catalog: ToolCatalog, tool: CatalogTool) {
       const opened = revision;
       const sameView = viewContext();
+      const unread = (reason: string | undefined) =>
+        reason === undefined
+          ? undefined
+          : `Tool Inspector couldn't read this input: ${reason}. ${host.name} still describes it to the model.`;
+      const notes = [
+        ...(host.toolNotes !== undefined &&
+        Object.hasOwn(host.toolNotes, tool.id)
+          ? host.toolNotes[tool.id]
+          : []),
+        ...(tool.codeMode ? [codeModeNote(catalog.withoutCodeMode)] : []),
+      ];
       const detail = toolDetail(
         host,
         tool,
-        tool.codeMode
-          ? "Agents with Code Mode call this through execute. Agents denied execute get it as a direct tool."
-          : undefined,
+        notes.length === 0 ? undefined : notes.join("\n"),
         catalog.access?.get(tool.id),
-        tool.inputError === undefined
-          ? undefined
-          : `Tool Inspector couldn't read this input: ${tool.inputError}.`,
+        unread(tool.inputError),
+        {
+          parameters: tool.codeModeInput,
+          inputNotice: unread(tool.codeModeInputError),
+          description: tool.codeModeDescription,
+        },
       );
-      const render = await detailView();
+      const prepare = await detailView();
       // The host removed the list when the tool was chosen, so an open dialog is someone else's.
       if (opened !== revision || !sameView() || dialogOpen()) {
         return;
       }
+      const view = prepare?.(detail);
       const shown = display(() => {
         const closedRevision = revision;
         // The host removes the dialog after its close notice; return to the list afterwards,
@@ -288,12 +391,18 @@ function registerToolBrowser(host: Host, context: Context): () => void {
         });
       });
       try {
-        if (render === undefined) {
+        if (view === undefined) {
           context.ui.dialog
-            .alert({ title: detail.title, message: plainTextDetail(detail) })
+            .alert({
+              title: detail.title,
+              message: [
+                ...(detail.subtitle === undefined ? [] : [detail.subtitle]),
+                plainTextDetail(detail),
+              ].join("\n\n"),
+            })
             .then(shown.closed, shown.closed);
         } else {
-          context.ui.dialog.show(() => render(detail), shown.closed);
+          context.ui.dialog.show(view, shown.closed);
         }
         context.ui.dialog.set({ size: "xlarge" });
       } catch (error) {
@@ -353,12 +462,21 @@ function registerToolBrowser(host: Host, context: Context): () => void {
     const controller = new AbortController();
     const loading = display(() => controller.abort());
     activeRead = controller;
-    context.ui.dialog
-      .alert({
-        title: "Loading tools",
-        message: `Reading the tools ${host.name} offers…`,
-      })
-      .then(loading.closed, loading.closed);
+    try {
+      context.ui.dialog
+        .alert({
+          title: "Loading tools",
+          // The alert's only button, like Escape, cancels the read.
+          message: `Reading the tools ${host.name} has registered. Enter or Esc cancels.`,
+        })
+        .then(loading.closed, loading.closed);
+    } catch (error) {
+      // Nothing is on screen, so nothing is read and no later close may clear a dialog.
+      loading.abandon();
+      controller.abort();
+      activeRead = undefined;
+      throw error;
+    }
     // Load the view alongside the list so opening a tool doesn't wait for it.
     detailView().catch(() => undefined);
     try {
@@ -416,6 +534,12 @@ function registerToolBrowser(host: Host, context: Context): () => void {
   // A location shuts down when its configuration is reloaded, which can change its tools.
   const stopWatching = context.data.on("location.shutdown", (event) => {
     if (event.location?.directory === currentLocation(context).directory) {
+      if (showing) {
+        toast(
+          "info",
+          `${host.name} reloaded this project, so run /tools again.`,
+        );
+      }
       invalidate();
     }
   });

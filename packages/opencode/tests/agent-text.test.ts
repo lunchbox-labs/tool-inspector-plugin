@@ -7,9 +7,9 @@ import { opencodeHost } from "../src/host.ts";
 
 const allowAll = { action: "*", resource: "*", effect: "allow" } as const;
 const always =
-  "Configured rules only. A saved approval can already allow a call shown as Ask, and a plugin can change a call's outcome.";
-const editing =
-  "OpenCode offers GPT-5 and later GPT models patch, and every other model edit and write.";
+  "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.";
+const outside =
+  "A path outside the project is checked as external_directory first.";
 
 function render(
   tool: { id: string; permission?: string },
@@ -24,7 +24,7 @@ function render(
   return linesText(agentAccessLines(access, opencodeHost));
 }
 
-test("tools sharing a permission name it and say which models get them, primary agents first", () => {
+test("tools sharing a permission name it and its path check, primary agents first", () => {
   for (const id of ["write", "edit", "patch"]) {
     assert.equal(
       render({ id, permission: "edit" }, [
@@ -41,7 +41,7 @@ test("tools sharing a permission name it and say which models get them, primary 
       [
         ...(id === "edit" ? [] : ["Checked as the edit permission."]),
         always,
-        editing,
+        outside,
         "build  Allow",
         "  *.lock: Deny",
         "docs  Allow",
@@ -50,17 +50,17 @@ test("tools sharing a permission name it and say which models get them, primary 
   }
 });
 
-test("web search says it needs a provider", () => {
-  assert.equal(
-    render({ id: "websearch" }, [
-      { id: "build", mode: "primary", permissions: [allowAll] },
-    ]),
-    [
-      always,
-      "Offered only when a web search provider is set up.",
-      "build  Allow",
-    ].join("\n"),
-  );
+test("only tools that take paths say how paths outside the project are checked", () => {
+  const build = { id: "build", mode: "primary", permissions: [allowAll] };
+  for (const id of ["read", "shell"]) {
+    assert.equal(
+      render({ id }, [build]),
+      [always, outside, "build  Allow"].join("\n"),
+    );
+  }
+  for (const id of ["websearch", "github_search"]) {
+    assert.equal(render({ id }, [build]), [always, "build  Allow"].join("\n"));
+  }
 });
 
 test("OpenCode's own hidden agents are left out, a hidden custom agent stays, and unreadable rules are unknown", () => {
@@ -77,7 +77,7 @@ test("OpenCode's own hidden agents are left out, a hidden custom agent stays, an
       },
       { id: "broken", mode: "primary", permissions: "nope" },
     ]),
-    [always, "broken  Unknown", "reviewer  Allow"].join("\n"),
+    [always, outside, "broken  Unknown", "reviewer  Allow"].join("\n"),
   );
 });
 
@@ -116,6 +116,7 @@ test("path rules keep their precedence when patterns overlap", () => {
     ]),
     [
       always,
+      outside,
       "build  Allow",
       "  .env: Deny",
       "  secrets/**: Ask",

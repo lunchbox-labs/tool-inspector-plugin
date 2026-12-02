@@ -105,13 +105,17 @@ test(
       );
     }
     // Kilo supplies OpenTUI and the plugin types, so the package installs nothing else, and
-    // a Kilo install doesn't get OpenCode's plugin package.
+    // a Kilo install gets nothing of the OpenCode package's host.
     assert.equal(manifest.dependencies, undefined);
     assert.equal(manifest.peerDependencies, undefined);
-    await assert.rejects(
-      access(join(root, "node_modules/@opencode-ai/plugin")),
-      { code: "ENOENT" },
-    );
+    // (effect can't be checked the same way: @kilocode/plugin depends on it.)
+    for (const absent of ["@opencode/plugin", "@opencode/client"]) {
+      await assert.rejects(
+        access(join(root, "node_modules", absent)),
+        { code: "ENOENT" },
+        absent,
+      );
+    }
     assert.equal(Object.hasOwn(manifest.engines ?? {}, "opencode"), false);
     assert.equal(Object.hasOwn(manifest.engines ?? {}, "kilo"), false);
     assert.equal(manifest.engines?.node, ">=22.18.0");

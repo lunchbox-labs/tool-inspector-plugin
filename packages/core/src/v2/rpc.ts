@@ -25,12 +25,19 @@ export const toolInspectorRpc = {
                 codeMode: { type: "boolean" },
                 input: {},
                 inputError: { type: "string" },
+                codeModeInput: {},
+                codeModeInputError: { type: "string" },
+                codeModeDescription: { type: "string" },
               },
               required: ["id", "description", "permission", "codeMode"],
             },
           },
         },
         required: ["tools"],
+      },
+      errors: {
+        /** The tools couldn't be listed; the error's message says why. */
+        failed: { type: "object" },
       },
     },
   },
@@ -50,6 +57,12 @@ export interface ListedTool {
   readonly input?: unknown;
   /** Why `input` is left out. */
   readonly inputError?: string;
+  /** The input Code Mode presents instead, for a tool that declares one. */
+  readonly codeModeInput?: unknown;
+  /** Why `codeModeInput` is left out although the tool declares one. */
+  readonly codeModeInputError?: string;
+  /** The description Code Mode presents instead, for a tool that declares one. */
+  readonly codeModeDescription?: string;
 }
 
 export interface ToolsOutput {
@@ -84,6 +97,15 @@ export function listedTools(output: unknown): ListedTool[] | undefined {
       ...(Object.hasOwn(item, "input") ? { input: item.input } : {}),
       ...(typeof item.inputError === "string"
         ? { inputError: item.inputError }
+        : {}),
+      ...(Object.hasOwn(item, "codeModeInput")
+        ? { codeModeInput: item.codeModeInput }
+        : {}),
+      ...(typeof item.codeModeInputError === "string"
+        ? { codeModeInputError: item.codeModeInputError }
+        : {}),
+      ...(typeof item.codeModeDescription === "string"
+        ? { codeModeDescription: item.codeModeDescription }
         : {}),
     });
   }

@@ -21,7 +21,7 @@ The repository is an npm workspace with one lockfile. Its two host packages shar
 | `packages/opencode` | `@lunchbox-labs/opencode-tool-inspector` | OpenCode's `Host` profile and its server, `./tui` and `./rpc` entries |
 | `packages/kilo` | `@lunchbox-labs/kilo-tool-inspector` | Kilo's `Host` profile and `./tui` entry |
 
-A `Host` profile holds what differs between hosts as data: the host's name in messages, how access is labelled, notes shown above a tool's agents, the host's own agents and how to load a missing server part.
+A `Host` profile holds what differs between hosts as data: the host's name in messages, how access is labelled, notes shown under a tool's name and above its agents, the host's own agents and what to do when the server part doesn't answer.
 
 The hosts have different plugin APIs, so core has an adapter for each, named after the API generation and not the host:
 
@@ -32,7 +32,7 @@ The hosts have different plugin APIs, so core has an adapter for each, named aft
 
 Everything outside those folders is shared and imports neither API: reading schemas, the detail's sections, permission rule matching and agent access text. Each adapter reads its host's tools and agents, works out agent access by its host's rules (`v1/agents.ts`, `v2/access.ts`) and drives its host's dialogs (`v1/tui.ts`, `v2/tui.ts`). A host package imports one adapter, through core's `./v1` or `./v2/*` export, so its bundle contains no code for the other API. Core has no runtime dependency on either host.
 
-The OpenCode 2 API lists tools to server plugins only, so that adapter has two parts. The server part (`v2/server.ts`) registers an [RPC](#rpc) that returns the tool registry with each tool's input converted to JSON Schema (`v2/input-schema.ts`). The TUI part (`v2/tui.ts`) calls it, reads agents and session rules through the client, and shows the browser.
+The OpenCode 2 API lists tools to server plugins only, so that adapter has two parts. The server part (`v2/server.ts`) registers an [RPC](#rpc) that returns the tool registry with each tool's input converted to JSON Schema (`v2/input-schema.ts`), in the order of cases OpenCode's `packages/core/src/tool/runtime.ts` takes. The TUI part (`v2/tui.ts`) calls it, reads agents and session rules through the client, and shows the browser.
 
 Shared tooling (TypeScript, ESLint, Prettier and the test runner) lives at the root. Tests live with the package they test: core's shared logic in `packages/core/tests`, with each adapter's own tests and fake host in `tests/v1` and `tests/v2`, and each host's output, baseline and packed-package tests in its own `tests` folder. The release workflow tests are in the root `tests` folder.
 
@@ -56,7 +56,7 @@ This writes a tarball for each host package, with core bundled in. Install the h
 
 The Kilo package is TUI-only. It exports `./tui` and no root or `./server` entry, because Kilo loads a package's root export as a server plugin.
 
-The OpenCode package has three exports. OpenCode loads the root export (also at `./server`) as the server part and `./tui` as the TUI part of one `plugins` entry; `./rpc` is the contract the two share. Both parts are plain `{ id, setup }` objects with the ID `tool-inspector`, typed as `Plugin.Plugin` from `@opencode/plugin` and `Plugin.Definition` from `@opencode/plugin/tui`. The package imports those packages for types only. At run time it imports `effect` in the server part and `@opentui/core` in the TUI part, both dynamically and both supplied by OpenCode, so it declares no dependencies.
+The OpenCode package has three exports. OpenCode loads the root export (also at `./server`) as the server part and `./tui` as the TUI part of one `plugins` entry; `./rpc` is the contract the two share. Both parts are plain `{ id, setup }` objects with the ID `tool-inspector`, typed as `Plugin.Plugin` from `@opencode/plugin` and `Plugin.Definition` from `@opencode/plugin/tui`. The package imports those packages for types only. At run time it imports `effect` in the server part and `@opentui/core` in the TUI part, both dynamically and both supplied by OpenCode, so it declares no dependencies. For a Zod schema that can't convert itself, the server part also tries `zod/v4/core`, through a specifier the build doesn't see. OpenCode doesn't supply Zod to plugins, so that import succeeds only where a Zod is installed beside the package, and its failure is that tool's `inputError`.
 
 ## RPC
 
@@ -68,7 +68,7 @@ import { toolInspectorRpc, listedTools } from "@lunchbox-labs/opencode-tool-insp
 const tools = listedTools(await client.rpc(toolInspectorRpc).tools({}, { location }));
 ```
 
-Each tool has its `id`, `description`, the `permission` action OpenCode checks for it, whether it runs in Code Mode (`codeMode`), and its `input` as JSON Schema, or an `inputError` saying why the input couldn't be converted. The contract is plain JSON Schema, so the output is typed `unknown`; `listedTools` reads it into `ListedTool[]`. The contract's shape can change in a minor release while the plugin's own TUI part is its only known caller.
+Each tool has its `id`, `description`, the `permission` action OpenCode checks for it, whether it runs in Code Mode (`codeMode`), and its `input` as JSON Schema, or an `inputError` saying why the input couldn't be converted. A tool that gives Code Mode its own input or description also has `codeModeInput`, or `codeModeInputError`, and `codeModeDescription`. A call that can't read the registry fails with the contract's declared error, `failed`, whose message is the reason; OpenCode replaces the reason of any failure a contract doesn't declare with `RPC call failed`. The contract is plain JSON Schema, so the output is typed `unknown`; `listedTools` reads it into `ListedTool[]`. The contract's shape can change in a minor release while the plugin's own TUI part is its only known caller.
 
 ## Checks
 
@@ -78,7 +78,7 @@ Each tool has its `id`, `description`, the `permission` action OpenCode checks f
 | `npm run test:package` | Each host package's tarball installed on its own outside the workspace: core bundled in and not installed, only the expected imports left external, and each export loaded and typechecked. For OpenCode that includes the server part listing tools through the installed `effect` |
 | `npm run test:native` | The packed Kilo package in a real Kilo CLI TUI: live APIs, filtering, details, paging, Escape and repeated opens |
 
-`npm run test:native` runs the native check for the host in `NATIVE_HOST`, which defaults to `kilo`; OpenCode has no native check, so the OpenCode package's behaviour in a real OpenCode 2 TUI is covered only by loading it by hand. Its unit tests run the TUI part against a fake context in `packages/core/tests/v2/tui-harness.ts`, which follows the dialog, keymap and event semantics of OpenCode 2.4's source. `KILO_TEST_VERSION` picks the Kilo CLI version: `floor` (the default), `latest-compatible` (the newest in the supported range) or an exact version. Set `KILO_BIN` to reuse an existing binary; its version is checked. The check installs the CLI and the packed package in temporary state and uses a loopback-only model fixture without sending prompts or running tools. It runs on Linux x64, under `script` from util-linux, and Windows x64, under a ConPTY from `node-pty`, which it installs beside the CLI.
+`npm run test:native` runs the native check for the host in `NATIVE_HOST`, which defaults to `kilo`; OpenCode has no native check, so the OpenCode package's behaviour in a real OpenCode 2 TUI is covered only by loading it by hand. Its unit tests run the TUI part against a fake context in `packages/core/tests/v2/tui-harness.ts`, which follows the dialog, keymap and event semantics of OpenCode 2.4's source, and `tests/v2/rpc-wire.ts` passes the server part's answers and errors on as OpenCode's RPC does. `KILO_TEST_VERSION` picks the Kilo CLI version: `floor` (the default), `latest-compatible` (the newest in the supported range) or an exact version. Set `KILO_BIN` to reuse an existing binary; its version is checked. The check installs the CLI and the packed package in temporary state and uses a loopback-only model fixture without sending prompts or running tools. It runs on Linux x64, under `script` from util-linux, and Windows x64, under a ConPTY from `node-pty`, which it installs beside the CLI.
 
 Tests should protect observable behavior, safety boundaries and host contracts. The [shared standards](https://github.com/lunchbox-labs/.github/blob/main/agent-guidance/common.md#meaningful-tests) define the testing policy.
 

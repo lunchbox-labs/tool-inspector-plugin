@@ -59,7 +59,7 @@ function parts(element: unknown) {
 test("the view fits short details and keeps long ones within the terminal", async () => {
   const { context, renderer, surfaces } = viewContext();
   const { element, scroll, body } = parts(
-    (await createDetailView(context))(detail),
+    (await createDetailView(context))(detail)(),
   );
   assert.deepEqual(detailText(element), {
     title: "read",
@@ -70,7 +70,6 @@ test("the view fits short details and keeps long ones within the terminal", asyn
       "↑/↓ scroll · pgup/pgdn page · home/end · esc back",
     ].join("\n"),
   });
-  // The colours are the host dialog's, read when the view is rendered.
   assert.deepEqual(surfaces, ["dialog"]);
   const layout = (rows: number) => {
     body.height = rows;
@@ -89,7 +88,9 @@ test("the view fits short details and keeps long ones within the terminal", asyn
 
 test("the view's keys scroll it while a dialog is open, and stop once it is gone", async () => {
   const { context, layers } = viewContext();
-  const { element, scroll } = parts((await createDetailView(context))(detail));
+  const { element, scroll } = parts(
+    (await createDetailView(context))(detail)(),
+  );
   assert.equal(layers.length, 1);
   const layer = layers[0]();
   assert.equal(layer.mode, "modal");
@@ -120,7 +121,7 @@ test("the view's keys scroll it while a dialog is open, and stop once it is gone
 test("a late layout or resize leaves a closed view alone", async () => {
   const { context, renderer } = viewContext();
   const { element, scroll, body } = parts(
-    (await createDetailView(context))(detail),
+    (await createDetailView(context))(detail)(),
   );
   const fit = body.onSizeChange;
   element.destroyRecursively();
@@ -129,4 +130,20 @@ test("a late layout or resize leaves a closed view alone", async () => {
   fit?.();
   renderer.emit("resize", 120, 10);
   assert.equal(scroll.height, height);
+});
+
+test("the dialog's colours are read before the host renders the view, so a theme change can't re-run the render", async () => {
+  const { context, layers, surfaces } = viewContext();
+  const render = (await createDetailView(context))(detail);
+  assert.deepEqual(surfaces, ["dialog"]);
+  assert.equal(layers.length, 0);
+  // Whatever the host's render reads decides when it runs again; it must not read the theme.
+  Object.defineProperty(context, "theme", {
+    get() {
+      throw new Error("the render read the theme");
+    },
+  });
+  assert.ok(render() instanceof BoxRenderable);
+  assert.equal(layers.length, 1);
+  assert.deepEqual(surfaces, ["dialog"]);
 });

@@ -1,18 +1,20 @@
 # Usage
 
-Tool Inspector lists the tools the host has for its agents, from the TUI. It requires Node 22.18+. The OpenCode package is built for OpenCode 2.4.x, starting at 2.4.0, and the Kilo package for Kilo CLI 7.8.x, starting at 7.8.27. Browsing works the same in both; which tools are listed and how agent access is worked out differ, as the host sections on this page describe.
+Tool Inspector lists the tools the host has for its agents, from the TUI. It requires Node 22.18+. The OpenCode package requires OpenCode 2.4.3 or newer in 2.4.x, and the Kilo package Kilo CLI 7.8.x, starting at 7.8.27. Browsing works the same in both; which tools are listed and how agent access is worked out differ, as the host sections on this page describe.
 
-OpenCode 1 is supported by `@lunchbox-labs/opencode-tool-inspector` 0.3 and earlier, not by 1.0.
+Version 1.0 of the OpenCode package requires OpenCode 2; 0.3.x is the last release for OpenCode 1.
 
 ## Install
 
-OpenCode: add the package to `plugins` in `opencode.jsonc`, then restart OpenCode so its server loads it.
+OpenCode: add the package to `plugins` in `opencode.jsonc`.
 
 ```jsonc
 { "plugins": ["@lunchbox-labs/opencode-tool-inspector"] }
 ```
 
-The one entry loads both parts of the package: a server part, which reads OpenCode's tool registry, and a TUI part with the browser. OpenCode lists its tools to server plugins only, so the package doesn't work from `cli.json`, which loads TUI parts alone; `/tools` then says the server part isn't running.
+The one entry loads both parts of the package: a server part, which reads OpenCode's tool registry, and a TUI part with the browser. OpenCode lists its tools to server plugins only, so the package doesn't work from `cli.json`, which loads TUI parts alone. When upgrading from 0.3, remove the entry OpenCode 2 migrated from `tui.json` into `cli.json` and add the package to `plugins` in `opencode.jsonc`.
+
+If `/tools` is missing, check `/plugins` for the package, then run `opencode service restart`. If `/tools` says the server part didn't answer and the package is in `cli.json`, move it to `plugins`; otherwise run `/tools` again, since OpenCode answers the same way while it reloads a project, and check `/plugins` if it keeps happening. If it says the server part failed, OpenCode's log has the reason.
 
 Kilo: add the package to `plugin` in `tui.jsonc`.
 
@@ -24,7 +26,7 @@ Tool Inspector reads no environment variables or settings of its own. The host's
 
 ## Browse tools
 
-Run `/tools`, or **Browse tools** from the command palette, to list the tools. Type to filter the list, and press Enter to see a tool's input schema, the agents that can use it and its full description. Up, Down, Page Up, Page Down, Home and End scroll a long detail, and Escape returns to the list.
+Run `/tools`, or **Browse tools** from the command palette, to list the tools. Type to filter the list, and press Enter to see a tool's input schema, the agents that can use it and its full description. Up, Down, Page Up, Page Down, Home and End scroll a long detail, and Escape returns to the list. While the tools load, Enter or Escape cancels.
 
 ### In OpenCode
 
@@ -34,9 +36,11 @@ The list has every tool registered for the current project: built-in tools, plug
 - `websearch` is offered only when a web search provider is set up.
 - An agent doesn't get a tool its permission rules deny for every input; see [Agent access](#agent-access).
 
-Those tools say so in their detail. A tool's detail also says when agents with Code Mode call it through `execute` instead of directly, which is how plugin and MCP tools run unless they opt out. Agents denied `execute` get such a tool as a direct tool. `execute` itself isn't a registered tool, so it isn't listed.
+The first two say so under the tool's name in its detail. A tool's detail also says when agents with Code Mode call it through `execute` instead of directly, which is how plugin and MCP tools run unless they opt out. It names the agents whose rules deny `execute` outright, since they get such a tool as a direct tool. A tool that gives Code Mode its own input or description shows those in their own sections. `execute` itself isn't a registered tool, so it isn't listed.
 
-The tools are read from the OpenCode server the TUI is connected to, so with a remote server they are that server's tools.
+Typing in the list filters by tool name, not by description.
+
+The tools are read from the OpenCode server the TUI is connected to, so with a remote server they are that server's tools. If OpenCode reloads the project while the browser is open, the browser closes and a toast says to run `/tools` again.
 
 ### In Kilo
 
@@ -48,11 +52,13 @@ The list includes built-in and plugin tools. MCP server tools aren't listed, bec
 
 The input shows each field's type, whether it's required, its allowed values, default and limits, with nested objects shown under their parent and each option of a union listed with its own fields. A definition the schema shares between fields, or one that contains itself, is listed once, and later uses say where its fields are. A reference to a definition the schema doesn't contain shows as unresolved, and one that takes more than 64 references in a row to reach a schema shows as a reference chain too long. Long enums, tuples and unions name their first few values and count the rest, and a schema too large to show in full is cut short with a note.
 
-In OpenCode, a tool can declare its input as JSON Schema, an Effect schema or a Standard Schema such as Zod's. The server part converts it to JSON Schema the way OpenCode does before it offers the tool to a model. If an input can't be converted, the tool is still listed and its detail says why in place of the fields.
+In OpenCode, a tool can declare its input as JSON Schema, an Effect schema or a Standard Schema such as Zod's. The server part converts it to JSON Schema in the steps OpenCode takes before it offers the tool to a model: a Standard Schema converts itself, an Effect schema goes through OpenCode's own `effect` and the same simplification, and anything else is taken as JSON Schema. One case can differ from what the model sees: a Zod schema that can't convert itself, such as one from `zod/mini`, needs Zod's converter, which OpenCode has and doesn't give plugins. Unless a Zod is installed where the plugin can load it, that tool is still listed and its detail says Tool Inspector couldn't read the input, in place of the fields.
 
 ## Agent access
 
 The tool list isn't filtered by agent. Instead, a tool's detail lists each agent with **Allow**, **Ask** or **Deny**, following the agent's permission rules and the rules of the current session. **Deny** also covers tools the host doesn't offer that agent. Unreadable permissions show **Unknown**.
+
+A tool the host checks under another permission than its own name says so above its agents, as in `Checked as the edit permission.`
 
 Input patterns with different access are indented under the agent as `pattern: Allow`, `pattern: Ask` or `pattern: Deny`, for example `*.env: Ask` or `git log*: Allow`. Patterns match the call's input, such as a command or path; a later line wins when patterns overlap.
 
@@ -60,14 +66,14 @@ Agent modes aren't shown; primary agents are listed first. The host's own hidden
 
 ### In OpenCode
 
-Agents are listed by ID. Each agent's rules are the ones OpenCode reports for it, which already include its defaults and your configured `permissions`, followed by the current session's own rules; the last matching rule wins, and a call no rule matches asks. A subagent's session starts with its parent's rules, so an agent has the same access whether it runs as a primary agent or as a subagent.
+Agents are listed by ID. Each agent's rules are the ones OpenCode reports for it, which already include its defaults and your configured `permissions`, followed by the current session's own rules; the last matching rule wins, and a call no rule matches asks. A subagent's session starts with its parent's rules, so an agent has the same access whether it runs as a primary agent or as a subagent. If the TUI doesn't have the current session's rules, every agent shows **Unknown**.
 
-A tool that is checked under another permission says so, for example `write` and `patch`, which are checked as `edit`.
+`write` and `patch` are checked as `edit`.
 
-Every agents section starts with a note that it shows configured rules only: an approval you saved with **Always allow** can already allow a call shown as **Ask**, and a plugin can change a call's outcome.
+Every agents section starts with a note that it shows configured rules only: an approval you saved with **Always allow** can already allow a call shown as **Ask**, and a policy or plugin can still deny or change a call. Tools checked as `read`, `edit` or `shell` add that a path outside the project is checked as `external_directory` first.
 
 ### In Kilo
 
-The rules are each agent's merged `permission` rules and those of the current top-level session. Agents with mode `all` show their primary access; separate subagent access isn't listed. Kilo can restrict tools further when these agents run as subagents: it denies any `experimental.primary_tools`, and denies `todowrite` and `task` unless the agent's own rules name them.
+The rules are each agent's merged `permission` rules and those of the current top-level session. Kilo checks `write` and `apply_patch` as `edit`, and its MCP resource tools as `read`. Agents with mode `all` show their primary access; separate subagent access isn't listed. Kilo can restrict tools further when these agents run as subagents: it denies any `experimental.primary_tools`, and denies `todowrite` and `task` unless the agent's own rules name them.
 
 Every tool's agents section starts with a note that Kilo can still ask or deny at call time, and that saved approvals, hard limits, skill commands and sandbox escalation aren't resolved here. Tools checked as `read` or `edit` add a note that Kilo checks protected config paths, such as sensitive `.env` files, separately, and `agent_manager` adds a note that its prompt, stop, move and answer actions need exact action rules. Headless subagent restrictions aren't shown either.

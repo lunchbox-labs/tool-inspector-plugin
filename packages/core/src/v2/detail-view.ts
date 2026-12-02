@@ -24,10 +24,11 @@ export async function createDetailView(context: Plugin.Context) {
     TextRenderable,
   } = await import("@opentui/core");
 
-  /** Call while the host renders the dialog, so the dialog owns the view's key bindings. */
-  return (detail: ToolDetail): DialogElement => {
+  function buildView(
+    detail: ToolDetail,
+    theme: ReturnType<Plugin.Context["theme"]["surface"]>,
+  ): DialogElement {
     const { renderer } = context;
-    const theme = context.theme.surface("dialog");
     const toneColours: Record<TextTone, typeof theme.text.base> = {
       plain: theme.text.base,
       name: theme.text.base,
@@ -151,5 +152,16 @@ export async function createDetailView(context: Plugin.Context) {
     // OpenTUI accepts Renderable children; Solid's shared JSX type still names DOM nodes.
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- OpenTUI's reconciler inserts Renderable instances directly.
     return view as unknown as DialogElement;
+  }
+
+  /**
+   * Prepares a detail's view. Call the result while the host renders the dialog, so the dialog
+   * owns the view's key bindings.
+   */
+  return (detail: ToolDetail): (() => DialogElement) => {
+    // The host's theme is reactive. Reading it here, outside the dialog's render, keeps a theme
+    // change from re-running the render, which would build a second view and key layer.
+    const theme = context.theme.surface("dialog");
+    return () => buildView(detail, theme);
   };
 }

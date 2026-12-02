@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
-import { toolInspectorRpc } from "../../src/v2/rpc.ts";
+import type { SchemaLoaders } from "../../src/v2/input-schema.ts";
+import { listedTools, toolInspectorRpc } from "../../src/v2/rpc.ts";
 import { createToolInspectorServer, listTools } from "../../src/v2/server.ts";
+import { callOverRpc } from "./rpc-wire.ts";
 
 type Registered = Parameters<typeof listTools>[0];
 
@@ -68,45 +70,133 @@ test("each registered tool is listed with its permission, Code Mode and input", 
   });
 });
 
-test("Effect loads once per list, and a failed load is reported per tool and tried again next time", async () => {
-  const instance = () => new Map();
-  let loads = 0;
-  const failing = () => {
-    loads++;
-    return Promise.reject(new Error("no module"));
+test("options of the wrong type fall back instead of making the answer invalid", async () => {
+  const output = await listTools(
+    registered([
+      { id: "a", description: 5, options: { permission: 5, codemode: "no" } },
+      { id: "b", description: "", options: { permission: "" } },
+      { id: "c", description: "", options: "none" },
+      { id: "d", description: "", options: null },
+    ]),
+  );
+  assert.deepEqual(
+    output.tools,
+    ["a", "b", "c", "d"].map((id) => ({
+      id,
+      description: "",
+      permission: id,
+      codeMode: true,
+      input: {},
+    })),
+  );
+  // The answer is one the contract accepts and the TUI part reads back unchanged.
+  assert.deepEqual(listedTools(output), output.tools);
+});
+
+test("a tool that Code Mode presents differently lists that input and description", async () => {
+  const output = await listTools(
+    registered([
+      {
+        id: "search",
+        description: "Searches.",
+        input: { type: "object", properties: { query: { type: "string" } } },
+        options: {
+          codemode: {
+            input: Schema.Struct({ text: Schema.String }),
+            description: "Searches from code.",
+          },
+        },
+      },
+      {
+        id: "odd",
+        description: "",
+        options: { codemode: { input: 5, description: 5 } },
+      },
+      { id: "plain", description: "", options: { codemode: {} } },
+    ]),
+  );
+  assert.deepEqual(output.tools, [
+    {
+      id: "search",
+      description: "Searches.",
+      permission: "search",
+      codeMode: true,
+      input: { type: "object", properties: { query: { type: "string" } } },
+      codeModeInput: {
+        type: "object",
+        properties: { text: { type: "string" } },
+        required: ["text"],
+        additionalProperties: false,
+      },
+      codeModeDescription: "Searches from code.",
+    },
+    {
+      id: "odd",
+      description: "",
+      permission: "odd",
+      codeMode: true,
+      input: {},
+      codeModeInputError: "its input isn't a schema",
+    },
+    {
+      id: "plain",
+      description: "",
+      permission: "plain",
+      codeMode: true,
+      input: {},
+    },
+  ]);
+});
+
+test("each module loads once per list, and a failed load is reported per tool and tried again next time", async () => {
+  let effects = 0;
+  let zods = 0;
+  const failing: SchemaLoaders = {
+    effect() {
+      effects++;
+      return Promise.reject(new Error("no module"));
+    },
+    zod() {
+      zods++;
+      return Promise.reject(new Error("no module"));
+    },
   };
+  const mini = () => ({ "~standard": { vendor: "zod" }, _zod: {} });
   const tools = registered([
-    { id: "one", description: "", input: instance() },
-    { id: "two", description: "", input: instance() },
+    { id: "one", description: "", input: new Map() },
+    { id: "two", description: "", input: new Map() },
+    { id: "three", description: "", input: mini() },
+    { id: "four", description: "", input: mini() },
     { id: "plain", description: "", input: { type: "object" } },
   ]);
   const output = await listTools(tools, failing);
-  assert.equal(loads, 1);
+  assert.deepEqual([effects, zods], [1, 1]);
+  const effectError =
+    "this plugin couldn't load Effect to check it (no module)";
+  const zodError =
+    "it is a Zod schema that can't convert itself, and Zod's converter isn't available to this plugin";
   assert.deepEqual(
     output.tools.map((tool) => tool.inputError),
-    [
-      "Effect, which describes it, couldn't be loaded (no module)",
-      "Effect, which describes it, couldn't be loaded (no module)",
-      undefined,
-    ],
+    [effectError, effectError, zodError, zodError, undefined],
   );
   await listTools(tools, failing);
-  assert.equal(loads, 2);
+  assert.deepEqual([effects, zods], [2, 2]);
 });
+
+interface Handlers {
+  tools: Parameters<typeof callOverRpc>[0];
+}
 
 function serverContext(list: () => Promise<unknown[]>) {
   const registrations: {
     contract: unknown;
-    handlers: { tools: (input: unknown) => Promise<unknown> };
+    handlers: Handlers;
     disposed: boolean;
   }[] = [];
   const context = {
     tool: { list },
     rpc: {
-      register(
-        contract: unknown,
-        handlers: { tools: (input: unknown) => Promise<unknown> },
-      ) {
+      register(contract: unknown, handlers: Handlers) {
         const registration = { contract, handlers, disposed: false };
         registrations.push(registration);
         return Promise.resolve({
@@ -130,6 +220,7 @@ test("the server part serves the tool list over its RPC until the plugin is unlo
   const cleanup = await plugin.setup(context);
   assert.equal(registrations.length, 1);
   assert.equal(registrations[0].contract, toolInspectorRpc);
+  const call = () => callOverRpc(registrations[0].handlers.tools);
   const read = {
     id: "read",
     description: "Reads a file.",
@@ -137,15 +228,13 @@ test("the server part serves the tool list over its RPC until the plugin is unlo
     codeMode: true,
     input: {},
   };
-  assert.deepEqual(await registrations[0].handlers.tools({}), {
-    tools: [read],
-  });
+  assert.deepEqual(await call(), { tools: [read] });
   // Each call reads the registry again, so tools added later are listed.
   tools = [
     ...tools,
     { id: "grep", description: "", options: { codemode: false } },
   ];
-  assert.deepEqual(await registrations[0].handlers.tools({}), {
+  assert.deepEqual(await call(), {
     tools: [
       read,
       {
@@ -165,12 +254,26 @@ test("the server part serves the tool list over its RPC until the plugin is unlo
   assert.equal(registrations[0].disposed, true);
 });
 
-test("a registry that can't be read fails the call, not the plugin", async () => {
+test("a registry that can't be read fails the call with its reason as a declared error", async () => {
+  // Anything else the handler threw would reach the caller as the host's "RPC call failed".
+  assert.deepEqual(Object.keys(toolInspectorRpc.methods.tools.errors), [
+    "failed",
+  ]);
   const { context, registrations } = serverContext(() =>
     Promise.reject(new Error("registry closed")),
   );
   await createToolInspectorServer().setup(context);
-  await assert.rejects(registrations[0].handlers.tools({}), /registry closed/);
+  await assert.rejects(
+    callOverRpc(registrations[0].handlers.tools),
+    (error) => {
+      assert.deepEqual(error, {
+        type: "failed",
+        message: "registry closed",
+        data: {},
+      });
+      return true;
+    },
+  );
 });
 
 test("a host that refuses the RPC fails the plugin's setup", async () => {

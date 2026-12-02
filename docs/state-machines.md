@@ -8,7 +8,7 @@ All of this state lives in the private core, `packages/core/src/`, which each ho
 - [OpenCode 1 plugin API](#opencode-1-plugin-api), `packages/core/src/v1/`, used by the Kilo package. It is one TUI plugin.
 - [Shared state](#shared-state), used by both: how a tool's input schema is rendered.
 
-Each host package builds its plugin with its own `Host` profile, which changes wording and data, not states: the host's name in messages and notices, the labels for allowed, asks-first and denied access, the notes shown above a tool's agents, the host's own agents and how to load a missing server part.
+Each host package builds its plugin with its own `Host` profile, which changes wording and data, not states: the host's name in messages and notices, the labels for allowed, asks-first and denied access, the notes shown under a tool's name and above its agents, the host's own agents and what to do when the server part doesn't answer.
 
 The plugin keeps no persisted state, no intervals and no retries. Its only deferred work is the microtask that returns from a tool to the list and, in the OpenCode 1 adapter, the detail view's focus timeout.
 
@@ -16,7 +16,7 @@ The plugin keeps no persisted state, no intervals and no retries. Its only defer
 
 ### Server part registration
 
-`createToolInspectorServer` in `packages/core/src/v2/server.ts` registers the `tool-inspector` RPC when OpenCode sets the server part up, and disposes the registration when OpenCode unloads the plugin. It keeps nothing else between calls. If OpenCode refuses the registration, setup rejects and OpenCode reports the plugin as failed; the TUI part then finds no RPC.
+`createToolInspectorServer` in `packages/core/src/v2/server.ts` registers the `tool-inspector` RPC when OpenCode sets the server part up, and disposes the registration when OpenCode unloads the plugin. It keeps nothing else between calls. If OpenCode refuses the registration, setup rejects and OpenCode reports the plugin as failed. It then doesn't load the entry's TUI part either, so there is no `/tools`; only a TUI part loaded from `cli.json` as well would run, and it finds no RPC.
 
 ```mermaid
 stateDiagram-v2
@@ -29,20 +29,24 @@ stateDiagram-v2
 
 ### Tool list call
 
-Each `tools` call reads OpenCode's tool registry again and converts every tool's input with `inputJsonSchema` in `packages/core/src/v2/input-schema.ts`. A registry that can't be read fails the call. One tool's input never does: it is listed with the reason in `inputError` instead of `input`.
+Each `tools` call reads OpenCode's tool registry again and converts every tool's input with `inputJsonSchema` in `packages/core/src/v2/input-schema.ts`. A registry that can't be read fails the call with the contract's declared error, `failed`, which carries the reason to the caller; the host replaces the reason of any other failure with "RPC call failed". One tool's input never fails the call: it is listed with the reason in `inputError` instead of `input`. A tool's `permission` option counts only when it is a non-empty string; otherwise the tool is checked under its own id.
 
-- No input is an empty schema, and a boolean or plain JSON Schema passes through, keeping only what is JSON.
-- A Standard Schema converts itself, through `~standard.jsonSchema.input` or its own `toJSONSchema`. One with neither is an error naming its vendor.
-- Anything else must be an Effect schema, converted by the host's own `effect` and simplified as the host does. `effect` is loaded at most once per call, by the first tool that needs it. If the load fails, every such tool in that call reports it, and the next call tries again.
+The cases follow the order of the host's own conversion (`packages/core/src/tool/runtime.ts` in OpenCode's source):
+
+- No input is an empty schema, and a boolean passes through.
+- A Standard Schema converts itself through `~standard.jsonSchema.input`. Without that, a Zod schema uses its own `toJSONSchema`, and otherwise Zod's converter from `zod/v4/core`. The host has that converter and doesn't supply it to plugins, so the import succeeds only where a Zod is installed beside the package; when it fails, the tool's error says this plugin can't read the schema. Any other vendor's schema is an error naming the vendor.
+- A plain object is taken as JSON Schema, keeping only what is JSON. Any other object is checked with the host's own `effect`: an Effect schema is converted and simplified in the host's steps (a struct without fields becomes an empty object, `allOf` members that overwrite nothing are merged, and references to named schemas are inlined, with the definitions dropped unless one contains itself), and anything else is taken as JSON Schema.
+- `effect` and Zod's converter are each loaded at most once per call, by the first tool that needs them. If a load fails, every such tool in that call reports it, and the next call tries again.
 - A conversion that throws, or a result that isn't JSON, is that tool's error.
+- A tool whose `codemode` option gives Code Mode its own `input` has it converted the same way, into `codeModeInput` or `codeModeInputError`, and a `description` string there is listed as `codeModeDescription`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> ReadingRegistry: tools called
-    ReadingRegistry --> Failed: registry can't be read
+    ReadingRegistry --> Failed: registry can't be read, declared error with the reason
     ReadingRegistry --> Converting: registry read
     Converting --> Converting: next tool, input converted or its error recorded
-    Converting --> Converting: first Effect schema, effect loaded or its failure kept for this call
+    Converting --> Converting: first schema that needs effect or Zod's converter, module loaded or its failure kept for this call
     Converting --> Answered: every tool listed
     Failed --> [*]
     Answered --> [*]
@@ -54,12 +58,12 @@ stateDiagram-v2
 
 OpenCode's dialogs differ from the OpenCode 1 API's in ways the controller follows: the list and the loading alert are promises that settle after the host has removed them, a shown dialog replaces every other and calls their close notices first, and Escape calls the top dialog's close notice before removing it.
 
-- `/tools` or the palette's "Browse tools" opens a "Loading tools" alert and starts a catalog read, from any state. Running it during a read aborts the previous read.
+- `/tools` or the palette's "Browse tools" opens a "Loading tools" alert and starts a catalog read, from any state. Running it during a read aborts the previous read. If the host refuses to show the alert, the read is aborted, the browser is closed and a toast gives the host's error.
 - A read that resolves for the current revision and view shows the tool list, after a toast if agents couldn't be read. A failed read or an empty catalog closes with a toast. A read for a changed view closes without one.
 - Escape or Enter on the alert, or another dialog replacing it, settles the alert, which aborts the read. Its late result is dropped and a late failure stays silent.
-- Choosing a tool settles the list, which the host has already removed, so no dialog is shown while the tool opens. The tool's detail shows once the detail view is ready, for the same revision and view. If the view changed while it waited, the location shut down, the plugin was deactivated or another dialog opened, nothing is shown. If the host refuses to show the detail, a toast names the tool and the list comes back on it. If the detail crashes while the host renders it, the host reports the crash and clears the dialog, which returns to the list like any other close. Choosing after the view changed closes with a toast to run `/tools` again.
+- Choosing a tool settles the list, which the host has already removed, so no dialog is shown while the tool opens. The tool's detail shows once the detail view is ready, for the same revision and view. If the view changed while it waited, the location shut down, the plugin was deactivated or another dialog opened, nothing is shown. If the detail can't be prepared or the host refuses to show it, a toast names the tool and the list comes back on it. If the detail crashes while the host renders it, the host reports the crash and clears the dialog, which returns to the list like any other close. Choosing after the view changed closes with a toast to run `/tools` again.
 - Closing the detail, including another dialog replacing it, queues a microtask that shows the list again on the same tool when the revision is unchanged, the host isn't in its `modal` input mode (no dialog is open) and the view is the same; otherwise the browser stays closed. A host that doesn't report its input mode counts as having no dialog open.
-- `location.shutdown` for this directory closes any plugin dialog, as does deactivating the plugin. Neither touches another plugin's dialog.
+- `location.shutdown` for this directory closes any plugin dialog, with a toast to run `/tools` again when one was showing, and stops a tool that was about to open. Deactivating the plugin does the same without a toast. Neither touches another plugin's dialog.
 
 ```mermaid
 stateDiagram-v2
@@ -70,38 +74,42 @@ stateDiagram-v2
     Loading --> Idle: read failed, unreadable or no tools, toast
     Loading --> Idle: view changed during the read
     Loading --> Idle: alert confirmed, closed or replaced, read aborted
-    Loading --> Idle: location shut down or plugin deactivated
+    Loading --> Idle: location shut down, toast, or plugin deactivated
+    Loading --> Idle: host refused the loading alert, read aborted, toast
     List --> Loading: /tools
     Detail --> Loading: /tools
     List --> Opening: tool chosen, same view, host removed the list
     List --> Idle: tool chosen after the view changed, toast
-    List --> Idle: closed, replaced, location shut down or plugin deactivated
+    List --> Idle: closed, replaced, location shut down with a toast, or plugin deactivated
     Opening --> Detail: detail view ready, revision and view unchanged
-    Opening --> List: host refused to show the detail, toast
+    Opening --> List: detail couldn't be prepared or host refused to show it, toast
     Opening --> Idle: view changed or another dialog opened while waiting
     Opening --> Idle: location shut down or plugin deactivated while waiting
     Opening --> Loading: /tools while waiting
     Detail --> Returning: Escape, Enter on a plain-text detail, replaced by another dialog, or cleared after a render crash
-    Detail --> Idle: location shut down or plugin deactivated
+    Detail --> Idle: location shut down, toast, or plugin deactivated
     Returning --> List: same revision, no dialog open, same view
     Returning --> Idle: another dialog open or view changed
 ```
 
 ### Catalog read
 
-Each `/tools` read in `packages/core/src/v2/tui.ts` calls the server part's `tools` method for the current location, or the host's default location when the TUI has none, while `readAgents` runs in parallel.
+Each `/tools` read in `packages/core/src/v2/tui.ts` calls the server part's `tools` method for the current location's directory, or the host's default location when the TUI has none, while `readAgents` asks for the same directory's agents in parallel. Both name the location by directory alone, which is what the host's server resolves it by.
 
-- If the host answers that no plugin serves the RPC, the read fails with a message that the server part isn't running and the profile's hint for loading it. Any other failure, or an answer that isn't a tool list, fails the read with its reason.
-- Tools are listed by name. One whose input the server part couldn't convert shows that reason in place of its fields.
-- `readAgents` and `resolveToolAgentAccess` in `packages/core/src/v2/access.ts` add each tool's agent access, applying the current session's own rules after each agent's. Outside a session, or for a session the host hasn't loaded, there are no session rules. Session rules that can't be read make every agent's access unknown. If the agents can't be read, the detail leaves out its Agents section and a notice says why.
+- If the host answers `rpc.unavailable` or `rpc.method_not_found`, the read fails with a message that the server part didn't answer and the profile's hint. The host answers that way when no plugin serves the RPC and also while it closes or reloads the location, so the hint covers both.
+- If the call fails with the server part's declared error, the read fails with its reason. If the host answers `rpc.internal` or `rpc.invalid_output`, it has withheld the reason, and the read fails with a message that the server part failed and the host's log has the reason.
+- Any other failure, or an answer that isn't a tool list, fails the read with its reason.
+- Tools are listed by name. One whose input the server part couldn't convert shows that reason in place of its fields. A tool's detail starts with the profile's notes for that tool and, for a tool that runs in Code Mode, a note naming the agents whose rules deny `execute` outright, or saying that such agents get it directly when the agents' rules are unknown. Code Mode's own input and description, where a tool has them, are further sections.
+- `readAgents` and `resolveToolAgentAccess` in `packages/core/src/v2/access.ts` add each tool's agent access, applying the current session's own rules after each agent's. Outside a session there are no session rules. A session the host's store doesn't hold, or one whose read throws, isn't a session without rules: its rules are unknown, which makes every agent's access unknown. If the agents can't be read, the detail leaves out its Agents section and a notice says why.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Reading: tools and agents requested
-    Reading --> Failed: no server part, with how to load it
-    Reading --> Failed: tools request failed or isn't a tool list
+    Reading --> Failed: server part didn't answer, with the hint
+    Reading --> Failed: server part failed, with its reason or pointing at the host's log
+    Reading --> Failed: tools request failed otherwise or isn't a tool list
     Reading --> JoinAgents: tool list read
-    JoinAgents --> WithAgents: agents read, session rules applied
+    JoinAgents --> WithAgents: agents read, session rules applied or unknown
     JoinAgents --> WithoutAgents: agents failed, notice
     Failed --> [*]
     WithAgents --> [*]
@@ -124,11 +132,13 @@ stateDiagram-v2
 
 ### Detail view instance
 
-Each render from `createDetailView` builds a scroll view while the host renders the dialog, registers its scroll keys in a keymap layer for the host's `modal` input mode, and refits on layout and on resize. Nothing is focused and there is no timer: an open dialog puts the host in `modal` mode, where the layer's keys apply. The host removes the layer with the dialog that rendered it, and the layer is also disabled once its view is destroyed. Destroying the view removes its resize listener, and a late layout or resize leaves it alone.
+Each detail is prepared before the host renders it: the view from `createDetailView` reads the dialog's theme colours once and returns the render callback. The host runs a dialog's render again whenever something reactive it read changes, so the render reads nothing of the kind, and an open detail keeps the colours it opened with. The render builds a scroll view while the host renders the dialog, registers its scroll keys in a keymap layer for the host's `modal` input mode, and refits on layout and on resize. Nothing is focused and there is no timer: an open dialog puts the host in `modal` mode, where the layer's keys apply. The host removes the layer with the dialog that rendered it, and the layer is also disabled once its view is destroyed. Destroying the view removes its resize listener, and a late layout or resize leaves it alone.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Shown: rendered in the dialog, keys and resize listener registered
+    [*] --> Prepared: theme colours read
+    Prepared --> Shown: rendered in the dialog, keys and resize listener registered
+    Prepared --> [*]: never shown
     Shown --> Shown: scroll keys, layout, resize
     Shown --> Destroyed: dialog removed, listener removed, keys off
     Destroyed --> [*]

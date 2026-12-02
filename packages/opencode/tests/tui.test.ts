@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ScrollBoxRenderable } from "../../core/tests/opentui-double.ts";
+import { createToolInspectorServer } from "../../core/src/v2/server.ts";
+import { callOverRpc } from "../../core/tests/v2/rpc-wire.ts";
 import { type Server, fakeHost } from "../../core/tests/v2/tui-harness.ts";
 import plugin from "../src/tui.ts";
 
@@ -218,7 +220,8 @@ test("choosing a tool shows its input, agents and description, and Escape return
       "filePath  string, required\n  The absolute path to read\nlimit  integer, ≥ 0",
       "Agents",
       [
-        "Configured rules only. A saved approval can already allow a call shown as Ask, and a plugin can change a call's outcome.",
+        "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.",
+        "A path outside the project is checked as external_directory first.",
         "build  Allow",
         "  *.env: Ask",
         "plan  Allow",
@@ -237,16 +240,153 @@ test("choosing a tool shows its input, agents and description, and Escape return
   assert.deepEqual(host.toasts, []);
 });
 
-test("a tool that runs in Code Mode says how agents reach it", async () => {
-  const host = await start();
-  const detail = await openDetail(host, "github_search");
-  assert.match(
-    detail.text,
-    /^Agents with Code Mode call this through execute\. Agents denied execute get it as a direct tool\.\nInput\n/,
+test("a tool that runs in Code Mode says how agents reach it, naming the agents denied execute", async () => {
+  const none = await start(
+    server({ agents: async () => ({ data: agents.slice(0, 2) }) }),
   );
+  assert.match(
+    (await openDetail(none, "github_search")).text,
+    /^Agents with Code Mode call this through execute\. No agent here is denied execute\.\nInput\n/,
+  );
+  // The fixture's explore agent denies everything it doesn't name.
+  assert.match(
+    (await openDetail(await start(), "github_search")).text,
+    /^Agents with Code Mode call this through execute\. explore is denied execute and gets it as a direct tool\.\nInput\n/,
+  );
+
+  const denied = (id: string) => ({
+    id,
+    mode: "primary",
+    permissions: [
+      allowAll,
+      { action: "execute", resource: "*", effect: "deny" },
+    ],
+  });
+  const one = await start(
+    server({ agents: async () => ({ data: [agents[0], denied("review")] }) }),
+  );
+  assert.match(
+    (await openDetail(one, "github_search")).text,
+    /^Agents with Code Mode call this through execute\. review is denied execute and gets it as a direct tool\.\nInput\n/,
+  );
+  const several = await start(
+    server({
+      agents: async () => ({
+        data: [denied("review"), denied("docs"), denied("triage")],
+      }),
+    }),
+  );
+  assert.match(
+    (await openDetail(several, "github_search")).text,
+    /^Agents with Code Mode call this through execute\. review, docs and triage are denied execute and get it as a direct tool\.\nInput\n/,
+  );
+
+  // Without readable rules the note can't name anyone.
+  for (const unknown of [
+    server({
+      agents: async () => ({ data: [{ id: "odd", mode: "primary" }] }),
+    }),
+    server({
+      async agents() {
+        throw new Error("offline");
+      },
+    }),
+  ]) {
+    const host = await start(unknown);
+    assert.match(
+      (await openDetail(host, "github_search")).text,
+      /^Agents with Code Mode call this through execute\. Agents denied execute get it as a direct tool\.\nInput\n/,
+    );
+  }
+  // A tool that never runs in Code Mode has no note.
+  assert.match((await openDetail(await start(), "read")).text, /^Input\n/);
 });
 
-test("an input the server part couldn't convert says why in place of its fields", async () => {
+test("a tool only some models get says so under its name, with or without agents", async () => {
+  const editTools = ["edit", "write", "patch", "websearch"].map((id) => ({
+    id,
+    description: `The ${id} tool.`,
+    permission: id === "websearch" ? id : "edit",
+    codeMode: false,
+    input: { type: "object" },
+  }));
+  const editing =
+    "OpenCode offers GPT-5 and later GPT models patch, and every other model edit and write.";
+  for (const api of [
+    server({ tools: async () => ({ tools: editTools }) }),
+    server({
+      tools: async () => ({ tools: editTools }),
+      async agents() {
+        throw new Error("offline");
+      },
+    }),
+  ]) {
+    for (const id of ["edit", "write", "patch"]) {
+      const detail = await openDetail(await start(api), id);
+      assert.ok(detail.text.startsWith(`${editing}\nInput\n`), id);
+    }
+    const search = await openDetail(await start(api), "websearch");
+    assert.ok(
+      search.text.startsWith(
+        "Offered only when a web search provider is set up.\nInput\n",
+      ),
+    );
+  }
+});
+
+test("a tool that Code Mode presents differently shows that input and description too", async () => {
+  const host = await start(
+    server({
+      async tools() {
+        return {
+          tools: [
+            {
+              ...searchTool,
+              codeModeInput: {
+                type: "object",
+                properties: { text: { type: "string" } },
+                required: ["text"],
+              },
+              codeModeDescription: "Search issues from code.",
+            },
+            {
+              ...shellTool,
+              codeMode: true,
+              codeModeInputError: "its schema isn't JSON",
+            },
+          ],
+        };
+      },
+    }),
+  );
+  const search = await openDetail(host, "github_search");
+  assert.ok(
+    search.text.includes(
+      [
+        "Description",
+        "Search issues.",
+        "Input in Code Mode",
+        "text  string, required",
+        "Description in Code Mode",
+        "Search issues from code.",
+      ].join("\n"),
+    ),
+    search.text,
+  );
+  await host.escape();
+  await list(host).choose("shell");
+  const shell = host.dialog();
+  assert.equal(shell?.kind, "detail");
+  assert.ok(
+    shell.text.includes(
+      "Input in Code Mode\nTool Inspector couldn't read this input: its schema isn't JSON. OpenCode still describes it to the model.\n",
+    ),
+    shell.text,
+  );
+  assert.doesNotMatch(shell.text, /Description in Code Mode/);
+});
+
+test("an input the server part couldn't convert says so as the plugin's limit, in place of its fields", async () => {
   const host = await start(
     server({
       async tools() {
@@ -256,8 +396,9 @@ test("an input the server part couldn't convert says why in place of its fields"
               id: "custom",
               description: "A plugin tool.",
               permission: "custom",
-              codeMode: true,
-              inputError: "its arktype schema doesn't convert to JSON Schema",
+              codeMode: false,
+              inputError:
+                "it is a Zod schema that can't convert itself, and Zod's converter isn't available to this plugin",
             },
           ],
         };
@@ -269,13 +410,16 @@ test("an input the server part couldn't convert says why in place of its fields"
   await list(host).choose("custom");
   const detail = host.dialog();
   assert.equal(detail?.kind, "detail");
-  assert.match(
+  assert.ok(
+    detail.text.startsWith(
+      "Input\nTool Inspector couldn't read this input: it is a Zod schema that can't convert itself, and Zod's converter isn't available to this plugin. OpenCode still describes it to the model.\n",
+    ),
     detail.text,
-    /Input\nTool Inspector couldn't read this input: its arktype schema doesn't convert to JSON Schema\.\n/,
   );
 });
 
-test("without the server part the loading dialog closes with a toast that says how to load it", async () => {
+test("when the server part doesn't answer, the loading dialog closes with a toast that says what to try", async () => {
+  // The host answers the same for a plugin that isn't loaded and for a location that is reloading.
   for (const type of ["rpc.unavailable", "rpc.method_not_found"]) {
     const host = await start({
       async tools() {
@@ -291,17 +435,30 @@ test("without the server part the loading dialog closes with a toast that says h
         variant: "warning",
         title: "Tool Inspector",
         message:
-          "Could not read tools from OpenCode: Tool Inspector's server part isn't running in OpenCode. Add the package to \"plugins\" in opencode.json, not cli.json, and restart OpenCode.",
+          "Could not read tools from OpenCode: Tool Inspector's server part didn't answer in OpenCode. If the package is in cli.json, move it to \"plugins\" in opencode.jsonc. Otherwise run /tools again, and check /plugins if this keeps happening.",
         duration: 10_000,
       },
     ]);
   }
 });
 
-test("a failed read closes the loading dialog with the host's reason instead of throwing", async () => {
+test("a failed read closes the loading dialog with a reason instead of throwing", async () => {
   const failures: [unknown, string][] = [
     [new Error("connection refused"), "connection refused"],
-    [{ type: "rpc.internal", message: "handler crashed" }, "handler crashed"],
+    // The server part's declared error carries its own reason.
+    [
+      { type: "failed", message: "registry closed", data: {} },
+      "registry closed",
+    ],
+    // The host replaces every other failure's reason before it crosses the RPC.
+    [
+      { type: "rpc.internal", message: "RPC call failed" },
+      "Tool Inspector's server part failed, and OpenCode's log has the reason.",
+    ],
+    [
+      { type: "rpc.invalid_output", message: "Invalid RPC output" },
+      "Tool Inspector's server part failed, and OpenCode's log has the reason.",
+    ],
   ];
   for (const [failure, reason] of failures) {
     const host = await start(
@@ -318,6 +475,54 @@ test("a failed read closes the loading dialog with the host's reason instead of 
       [["warning", `Could not read tools from OpenCode: ${reason}`]],
     );
   }
+});
+
+/** The real server part behind the host's RPC, over a registry the test supplies. */
+async function serverPart(registry: () => Promise<unknown[]>): Promise<Server> {
+  let tools: Parameters<typeof callOverRpc>[0] | undefined;
+  await createToolInspectorServer().setup({
+    tool: { list: registry },
+    rpc: {
+      async register(_contract: unknown, handlers: { tools: typeof tools }) {
+        tools = handlers.tools;
+        return { dispose() {} };
+      },
+    },
+  } as never);
+  return server({
+    async tools(input: unknown) {
+      assert.ok(tools !== undefined);
+      return callOverRpc(tools, input);
+    },
+  });
+}
+
+test("the server part's own failure reaches the user with its reason, and its tools with their details", async () => {
+  const failing = await start(
+    await serverPart(async () => {
+      throw new Error("registry closed");
+    }),
+  );
+  await failing.run();
+  assert.deepEqual(
+    failing.toasts.map((toast) => toast.message),
+    ["Could not read tools from OpenCode: registry closed"],
+  );
+
+  const host = await start(
+    await serverPart(async () => [
+      {
+        id: "write",
+        description: "Writes a file.",
+        input: { type: "object", properties: { path: { type: "string" } } },
+        // A JavaScript plugin's wrongly typed option must not fail the whole list.
+        options: { permission: 5, codemode: false },
+      },
+    ]),
+  );
+  const detail = await openDetail(host, "write");
+  assert.ok(detail.text.includes("Input\npath  string\n"), detail.text);
+  assert.doesNotMatch(detail.text, /Checked as/);
 });
 
 test("an answer that isn't a tool list is reported, and an empty one says there are no tools", async () => {
@@ -363,7 +568,10 @@ test("closing the loading dialog aborts the read and discards a late tool list",
     const loading = host.dialog();
     assert.equal(loading?.kind, "alert");
     assert.equal(loading.title, "Loading tools");
-    assert.equal(loading.message, "Reading the tools OpenCode offers…");
+    assert.equal(
+      loading.message,
+      "Reading the tools OpenCode has registered. Enter or Esc cancels.",
+    );
     await (close === "escape" ? host.escape() : loading.confirm());
     assert.equal(read.signals[0].aborted, true);
     read.finishes[0]({ tools: [readTool] });
@@ -524,18 +732,51 @@ test("an open tool pages with keys bound only while it is shown", async () => {
   assert.equal(host.press("pageup"), false);
 });
 
-test("a location that shuts down closes its open browser", async () => {
+test("a location that shuts down closes its open browser and says to run /tools again", async () => {
   const host = await start();
   await host.run();
   list(host);
   host.emit("location.shutdown", { location: { directory: "/other" } });
   host.emit("location.shutdown", {});
   list(host);
+  assert.equal(host.toasts.length, 0);
   host.emit("location.shutdown", { location: { directory: "/project" } });
   assert.equal(host.dialog(), undefined);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["info", "OpenCode reloaded this project, so run /tools again."]],
+  );
+  // With the browser closed there is nothing to say, and another plugin's dialog stays.
   host.interrupt();
   host.emit("location.shutdown", { location: { directory: "/project" } });
   assert.equal(host.dialog()?.kind, "alert");
+  assert.equal(host.toasts.length, 1);
+});
+
+test("a loading dialog the host refuses to show reads nothing and leaves later dialogs alone", async () => {
+  const api = server();
+  const host = await start(api);
+  const dialogs = host.context.ui.dialog;
+  const alert = dialogs.alert.bind(dialogs);
+  dialogs.alert = () => {
+    throw new Error("dialogs are unavailable");
+  };
+  await host.run();
+  assert.equal(host.dialog(), undefined);
+  assert.equal(api.calls.length, 0);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["warning", "Could not open tools: dialogs are unavailable"]],
+  );
+  // The browser isn't open, so a shutdown must not clear someone else's dialog.
+  host.interrupt();
+  host.emit("location.shutdown", { location: { directory: "/project" } });
+  assert.equal(host.dialog()?.kind, "alert");
+  assert.equal(host.toasts.length, 1);
+  await host.escape();
+  dialogs.alert = alert;
+  await host.run();
+  list(host);
 });
 
 test("deactivating the plugin closes its browser and stops watching the host", async () => {
@@ -569,7 +810,7 @@ test("a tool's detail lists each agent's access, with the patterns that differ",
   const detail = await openDetail(host, "shell");
   assert.match(
     detail.text,
-    /Agents\nConfigured rules only\..*\nbuild {2}Allow\nplan {2}Ask\n {2}git log\*: Allow\nexplore {2}Deny\n/,
+    /Agents\nConfigured rules only\..*\nA path outside the project is checked as external_directory first\.\nbuild {2}Allow\nplan {2}Ask\n {2}git log\*: Allow\nexplore {2}Deny\n/,
   );
   assert.doesNotMatch(detail.text, /compaction/);
   assert.deepEqual(host.toasts, []);
@@ -592,11 +833,11 @@ test("the current session's own permission rules apply after each agent's", asyn
   assert.match(detail.text, /plan {2}Deny/);
 });
 
-test("a session the host hasn't loaded, or one with unreadable rules, doesn't stop the browser", async () => {
+test("a session whose rules can't be read shows every agent's access as unknown instead of guessing", async () => {
   const missing = await start(server(), {
     route: { type: "session", sessionID: "ses_gone" },
   });
-  assert.match((await openDetail(missing, "shell")).text, /build {2}Allow/);
+  assert.match((await openDetail(missing, "shell")).text, /build {2}Unknown/);
   const unreadable = await start(server(), {
     route: { type: "session", sessionID: "ses_1" },
     sessions: { ses_1: { id: "ses_1", permissions: "all" } },
@@ -604,6 +845,23 @@ test("a session the host hasn't loaded, or one with unreadable rules, doesn't st
   assert.match(
     (await openDetail(unreadable, "shell")).text,
     /build {2}Unknown/,
+  );
+  const throwing = await start(server(), {
+    route: { type: "session", sessionID: "ses_1" },
+  });
+  throwing.context.data.session.get = () => {
+    throw new Error("store closed");
+  };
+  assert.match((await openDetail(throwing, "shell")).text, /build {2}Unknown/);
+  // A session without rules of its own, and no session at all, leave the agents' rules as they are.
+  const plain = await start(server(), {
+    route: { type: "session", sessionID: "ses_1" },
+    sessions: { ses_1: { id: "ses_1" } },
+  });
+  assert.match((await openDetail(plain, "shell")).text, /build {2}Allow/);
+  assert.match(
+    (await openDetail(await start(), "shell")).text,
+    /build {2}Allow/,
   );
 });
 
@@ -640,13 +898,10 @@ test("when agents can't be read the detail opens without them and one toast says
 test("a tool whose view crashes while the host renders it returns to the list", async () => {
   const host = await start();
   await host.run();
-  // The view reads the dialog's colours when the host renders it.
-  Object.defineProperty(host.context, "theme", {
-    configurable: true,
-    get() {
-      throw new Error("no theme");
-    },
-  });
+  // The view registers its keys while the host renders it.
+  host.context.keymap.layer = () => {
+    throw new Error("no keymap");
+  };
   await list(host).choose("read");
   // The host reports the crash itself and clears the dialog, which the browser takes as closed.
   assert.equal(host.crashes.length, 1);
@@ -654,6 +909,25 @@ test("a tool whose view crashes while the host renders it returns to the list", 
   assert.equal(list(host).options.current, "read");
   await host.escape();
   assert.equal(host.dialog(), undefined);
+});
+
+test("a tool whose view can't be prepared says so and returns to the list", async () => {
+  const host = await start();
+  await host.run();
+  // The view takes the dialog's colours before the host renders it.
+  Object.defineProperty(host.context, "theme", {
+    configurable: true,
+    get() {
+      throw new Error("no theme");
+    },
+  });
+  await list(host).choose("read");
+  assert.deepEqual(host.crashes, []);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["warning", "Could not show read: no theme"]],
+  );
+  assert.equal(list(host).options.current, "read");
 });
 
 test("a tool the host refuses to show says so and returns to the list", async () => {

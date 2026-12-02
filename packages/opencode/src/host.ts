@@ -3,6 +3,9 @@ import type { Host } from "@lunchbox-labs/tool-inspector-core";
 const editingByModel = [
   "OpenCode offers GPT-5 and later GPT models patch, and every other model edit and write.",
 ];
+const outsideProject = [
+  "A path outside the project is checked as external_directory first.",
+];
 
 /**
  * OpenCode 2 settles some calls beyond the configured rules and withholds a few tools by model,
@@ -17,14 +20,19 @@ export const opencodeHost: Host = {
   },
   accessNotes: {
     always: [
-      "Configured rules only. A saved approval can already allow a call shown as Ask, and a plugin can change a call's outcome.",
+      "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.",
     ],
-    tool: {
-      edit: editingByModel,
-      write: editingByModel,
-      patch: editingByModel,
-      websearch: ["Offered only when a web search provider is set up."],
+    permission: {
+      read: outsideProject,
+      edit: outsideProject,
+      shell: outsideProject,
     },
+  },
+  toolNotes: {
+    edit: editingByModel,
+    write: editingByModel,
+    patch: editingByModel,
+    websearch: ["Offered only when a web search provider is set up."],
   },
   nativeAgents: [
     "build",
@@ -36,5 +44,5 @@ export const opencodeHost: Host = {
     "summary",
   ],
   serverPartHint:
-    'Add the package to "plugins" in opencode.json, not cli.json, and restart OpenCode.',
+    'If the package is in cli.json, move it to "plugins" in opencode.jsonc. Otherwise run /tools again, and check /plugins if this keeps happening.',
 };

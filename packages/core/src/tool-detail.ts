@@ -26,6 +26,15 @@ function textLines(text: string): TextLine[] {
     .map((line) => [{ text: line, tone: "plain" }]);
 }
 
+/** What Code Mode presents in place of a tool's own input or description. */
+export interface CodeModeDetail {
+  /** The input as JSON Schema. */
+  readonly parameters?: unknown;
+  /** Shown in place of the input's fields when they couldn't be read. */
+  readonly inputNotice?: string;
+  readonly description?: string;
+}
+
 /**
  * The detail view's content. The Agents section is left out when the host's agents couldn't be
  * read, and `inputNotice` replaces the input's fields when the host couldn't describe them.
@@ -36,6 +45,7 @@ export function toolDetail(
   subtitle: string | undefined,
   access?: ToolAgentAccess,
   inputNotice?: string,
+  codeMode: CodeModeDetail = {},
 ): ToolDetail {
   const detailsMissing = `${host.name} reported only this tool's name.`;
   return {
@@ -63,6 +73,27 @@ export function toolDetail(
               ? muted("No description.")
               : textLines(tool.description),
       },
+      ...(codeMode.inputNotice === undefined &&
+      codeMode.parameters === undefined
+        ? []
+        : [
+            {
+              heading: "Input in Code Mode",
+              lines:
+                codeMode.inputNotice === undefined
+                  ? schemaLines(codeMode.parameters, host.name)
+                  : muted(codeMode.inputNotice),
+            },
+          ]),
+      ...(codeMode.description === undefined ||
+      codeMode.description.trim() === ""
+        ? []
+        : [
+            {
+              heading: "Description in Code Mode",
+              lines: textLines(codeMode.description),
+            },
+          ]),
     ],
   };
 }

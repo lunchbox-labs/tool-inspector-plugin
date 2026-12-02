@@ -18,14 +18,16 @@ export interface Host {
   readonly actionLabels: Readonly<Record<PermissionAction, string>>;
   /** Host behaviour that the configured rules alone don't show. */
   readonly accessNotes: AccessNotes;
+  /** Notes about a tool that hold whichever agent uses it, by tool id, shown under its name. */
+  readonly toolNotes?: Readonly<Record<string, readonly string[]>>;
   /**
    * Ids of the host's own agents, for hosts whose agent list doesn't mark them. A tool's detail
    * leaves out the hidden ones, such as `title`, which never take tool calls.
    */
   readonly nativeAgents?: readonly string[];
   /**
-   * For hosts that list tools to server plugins only: how to load this plugin's server part,
-   * added to the message when the TUI part can't reach it.
+   * For hosts that list tools to server plugins only: what to do when the TUI part gets no
+   * answer from this plugin's server part.
    */
   readonly serverPartHint?: string;
 }
