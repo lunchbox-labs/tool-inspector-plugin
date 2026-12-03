@@ -4,8 +4,14 @@ import { test } from "node:test";
 
 const packages = new URL("../../", import.meta.url);
 
-/** What each file of a package folder imports or requires, by file. */
-async function imports(folder: string): Promise<[string, string[]][]> {
+/**
+ * What each file of a package folder imports or requires, by file, and with `urls` the paths it
+ * builds module URLs from, as tests do for their module hooks.
+ */
+async function imports(
+  folder: string,
+  urls = false,
+): Promise<[string, string[]][]> {
   const directory = new URL(`${folder}/`, packages);
   const files = (await readdir(directory, { withFileTypes: true })).filter(
     (entry) => entry.isFile() && /\.(?:ts|mjs)$/.test(entry.name),
@@ -18,6 +24,7 @@ async function imports(folder: string): Promise<[string, string[]][]> {
         ...code.matchAll(/\bfrom\s+"([^"]+)"/g),
         ...code.matchAll(/^\s*import\s+"([^"]+)"/gm),
         ...code.matchAll(/\b(?:import|require)\(\s*"([^"]+)"\s*\)/g),
+        ...(urls ? code.matchAll(/\bnew URL\(\s*"([^"]+)"/g) : []),
       ].map((match) => match[1]);
       return [`${folder}/${file.name}`, specifiers];
     }),
@@ -67,7 +74,7 @@ test("each host package imports only core, its own host's packages and its own m
 
 test("no host package's tests import the other host's packages or files", async () => {
   for (const [name, { other }] of Object.entries(hosts)) {
-    for (const [file, specifiers] of await imports(`${name}/tests`)) {
+    for (const [file, specifiers] of await imports(`${name}/tests`, true)) {
       for (const specifier of specifiers) {
         assert.doesNotMatch(specifier, other, file);
       }

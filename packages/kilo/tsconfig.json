@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     // Kilo bundles OpenTUI 0.5.11, which npm installs under this package. The hoisted
-    // @kilocode/plugin would otherwise read the root's older copy, which its own dependencies hoist.
+    // @kilocode/plugin would otherwise read the root's older copy, which its peer dependencies hoist.
     "paths": {
       "@opentui/core": ["./node_modules/@opentui/core"],
       "@opentui/keymap": ["./node_modules/@opentui/keymap"],

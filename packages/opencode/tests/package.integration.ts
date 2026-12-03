@@ -203,7 +203,7 @@ assert.deepEqual(events, []);
       signal: t.signal,
     });
     // Each part's export is exactly the type the host's loader takes, and the contract keeps its
-    // literal type, which a declaration that lost its import would turn into `any`.
+    // literal type: a declaration naming a type it doesn't import would accept any id.
     await writeFile(
       join(root, "consumer.mts"),
       `import type { Plugin } from '@opencode/plugin';
@@ -213,11 +213,13 @@ import server from '@lunchbox-labs/opencode-tool-inspector/server';
 import tui from '@lunchbox-labs/opencode-tool-inspector/tui';
 import { type ListedTool, type ToolsOutput, listedTools, toolInspectorRpc } from '@lunchbox-labs/opencode-tool-inspector/rpc';
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-const exact: [Equal<typeof server, Plugin.Plugin>, Equal<typeof root, Plugin.Plugin>, Equal<typeof tui, TuiPlugin.Definition>, Equal<typeof toolInspectorRpc.id, 'tool-inspector'>] = [true, true, true, true];
+const exact: [Equal<typeof server, Plugin.Plugin>, Equal<typeof root, Plugin.Plugin>, Equal<typeof tui, TuiPlugin.Definition>] = [true, true, true];
 const id: 'tool-inspector' = toolInspectorRpc.id;
+// @ts-expect-error -- the contract's id is the literal 'tool-inspector'
+const other: 'other' = toolInspectorRpc.id;
 const output: ToolsOutput = { tools: [] };
 const tools: ListedTool[] | undefined = listedTools(output);
-console.log(exact, id, tools);
+console.log(exact, id, other, tools);
 `,
     );
     await execute(
