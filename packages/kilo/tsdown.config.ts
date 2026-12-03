@@ -13,7 +13,7 @@ export default defineConfig({
   fixedExtension: false,
   deps: {
     neverBundle: true,
-    // The core and its subpaths.
+    // The core.
     alwaysBundle: [/^@lunchbox-labs\/tool-inspector-core(?:\/|$)/],
     // Fails the build if any package from node_modules is inlined.
     onlyBundle: [],

@@ -19,20 +19,12 @@ function muted(text: string): TextLine[] {
   return [[{ text, tone: "muted" }]];
 }
 
-function textLines(text: string): TextLine[] {
+/** A text as plain lines, without the whitespace around it. */
+export function textLines(text: string): TextLine[] {
   return text
     .trim()
     .split(/\r?\n/)
     .map((line) => [{ text: line, tone: "plain" }]);
-}
-
-/** What Code Mode presents in place of a tool's own input or description. */
-export interface CodeModeDetail {
-  /** The input as JSON Schema. */
-  readonly parameters?: unknown;
-  /** Shown in place of the input's fields when they couldn't be read. */
-  readonly inputNotice?: string;
-  readonly description?: string;
 }
 
 /**
@@ -45,7 +37,6 @@ export function toolDetail(
   subtitle: string | undefined,
   access?: ToolAgentAccess,
   inputNotice?: string,
-  codeMode: CodeModeDetail = {},
 ): ToolDetail {
   const detailsMissing = `${host.name} reported only this tool's name.`;
   return {
@@ -73,27 +64,6 @@ export function toolDetail(
               ? muted("No description.")
               : textLines(tool.description),
       },
-      ...(codeMode.inputNotice === undefined &&
-      codeMode.parameters === undefined
-        ? []
-        : [
-            {
-              heading: "Input in Code Mode",
-              lines:
-                codeMode.inputNotice === undefined
-                  ? schemaLines(codeMode.parameters, host.name)
-                  : muted(codeMode.inputNotice),
-            },
-          ]),
-      ...(codeMode.description === undefined ||
-      codeMode.description.trim() === ""
-        ? []
-        : [
-            {
-              heading: "Description in Code Mode",
-              lines: textLines(codeMode.description),
-            },
-          ]),
     ],
   };
 }

@@ -35,6 +35,10 @@ const hostLoaders: SchemaLoaders = {
   },
 };
 
+/**
+ * Core's `field` would bring the TUI part's permission code into the chunk the server part loads,
+ * so the server part keeps its own.
+ */
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null
     ? (Reflect.get(value, key) as unknown)

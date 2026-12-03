@@ -15,8 +15,19 @@ export {
 export { agentAccessLines } from "./agent-text.ts";
 export { errorText } from "./errors.ts";
 export type { AccessNotes, Host } from "./host.ts";
-export { type TextLine, type TextTone, linesText } from "./schema-text.ts";
-export { type ToolDetail, plainTextDetail, toolDetail } from "./tool-detail.ts";
+export {
+  type TextLine,
+  type TextTone,
+  linesText,
+  schemaLines,
+} from "./schema-text.ts";
+export {
+  type DetailSection,
+  type ToolDetail,
+  plainTextDetail,
+  textLines,
+  toolDetail,
+} from "./tool-detail.ts";
 export {
   type BrowsableTool,
   descriptionSummary,

@@ -1,12 +1,16 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import {
   type BrowsableTool,
+  type DetailSection,
   type ToolAgentAccess,
+  type ToolDetail,
   descriptionSummary,
   errorText,
   field,
   inputCountLabel,
   plainTextDetail,
+  schemaLines,
+  textLines,
   toolDetail,
 } from "@lunchbox-labs/tool-inspector-core";
 import { resolveToolAgentAccess } from "./access.ts";
@@ -228,6 +232,35 @@ function codeModeNote(
   return `${how} ${nameList(direct)} ${one ? "is" : "are"} denied execute and ${one ? "gets" : "get"} it as a direct tool.`;
 }
 
+/** The input and description Code Mode presents instead of the tool's own, for a tool that declares them. */
+function codeModeSections(
+  tool: CatalogTool,
+  inputNotice: string | undefined,
+): DetailSection[] {
+  return [
+    ...(inputNotice === undefined && tool.codeModeInput === undefined
+      ? []
+      : [
+          {
+            heading: "Input in Code Mode",
+            lines:
+              inputNotice === undefined
+                ? schemaLines(tool.codeModeInput, opencodeHost.name)
+                : [[{ text: inputNotice, tone: "muted" as const }]],
+          },
+        ]),
+    ...(tool.codeModeDescription === undefined ||
+    tool.codeModeDescription.trim() === ""
+      ? []
+      : [
+          {
+            heading: "Description in Code Mode",
+            lines: textLines(tool.codeModeDescription),
+          },
+        ]),
+  ];
+}
+
 async function readCatalog(
   context: Context,
   signal: AbortSignal,
@@ -388,18 +421,20 @@ function registerToolBrowser(context: Context): () => void {
           ? [codeModeNote(catalog.deniedExecute, catalog.access?.get(tool.id))]
           : []),
       ];
-      const detail = toolDetail(
+      const base = toolDetail(
         opencodeHost,
         tool,
         notes.length === 0 ? undefined : notes.join("\n"),
         catalog.access?.get(tool.id),
         unread(tool.inputError),
-        {
-          parameters: tool.codeModeInput,
-          inputNotice: unread(tool.codeModeInputError),
-          description: tool.codeModeDescription,
-        },
       );
+      const detail: ToolDetail = {
+        ...base,
+        sections: [
+          ...base.sections,
+          ...codeModeSections(tool, unread(tool.codeModeInputError)),
+        ],
+      };
       opening = opened;
       const prepare = await detailView();
       const waited = opening === opened;
