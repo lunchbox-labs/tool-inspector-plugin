@@ -6,7 +6,7 @@ import { defineConfig } from "tsdown";
 // `rpc.js`.
 export default defineConfig({
   entry: { server: "src/server.ts", tui: "src/tui.ts", rpc: "src/rpc.ts" },
-  tsconfig: "../../tsconfig.json",
+  tsconfig: "tsconfig.json",
   format: "esm",
   platform: "node",
   target: "node22.18",

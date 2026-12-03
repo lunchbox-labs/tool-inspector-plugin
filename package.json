@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "typecheck": "tsc -p tsconfig.json && tsc -p packages/kilo/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p packages/opencode/tsconfig.json && tsc -p packages/kilo/tsconfig.json",
     "test": "node --experimental-strip-types --test \"packages/*/tests/**/*.test.ts\" \"packages/*/tests/*.test.mjs\" \"tests/*.test.mjs\"",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write packages/*/src packages/*/tests packages/*/package.json packages/*/tsconfig*.json packages/*/tsdown.config.ts tests scripts package.json tsconfig.json *.config.mjs",

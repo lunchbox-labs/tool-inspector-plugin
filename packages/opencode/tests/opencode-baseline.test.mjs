@@ -79,17 +79,6 @@ test("runtime build dependencies match the copies the supported OpenCode host lo
   assert.equal(resolved("effect").version, effect);
 });
 
-test("core's shared and OpenCode 2 sources are typed against the same build dependencies", () => {
-  // The Kilo package typechecks core's OpenCode 1 sources against its own.
-  for (const [name, version] of Object.entries(manifest.devDependencies)) {
-    assert.equal(core.devDependencies[name], version, name);
-  }
-  assert.deepEqual(
-    Object.keys(core.devDependencies).sort(),
-    Object.keys(manifest.devDependencies).sort(),
-  );
-});
-
 test("the package has a server part, a TUI part and their RPC contract", () => {
   // OpenCode 2 lists tools to server plugins only. It loads the root or ./server export as the
   // server part and ./tui as the TUI part of one "plugins" entry.
@@ -120,6 +109,8 @@ test("core is private source bundled into this package, which depends on nothing
   assert.equal(lock.packages["packages/core"].dependencies, undefined);
   assert.equal(core.dependencies, undefined);
   assert.equal(core.peerDependencies, undefined);
+  // Core's sources import no package, so it needs none to typecheck either.
+  assert.equal(core.devDependencies, undefined);
   for (const field of [
     "dependencies",
     "devDependencies",

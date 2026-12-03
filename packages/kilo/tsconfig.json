@@ -1,8 +1,8 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    // Kilo bundles OpenTUI 0.5.11, which npm installs under this package, while core's sources
-    // and the hoisted @kilocode/plugin would otherwise resolve another copy.
+    // Kilo bundles OpenTUI 0.5.11, which npm installs under this package, while the hoisted
+    // @kilocode/plugin would otherwise resolve the OpenCode package's copy.
     "paths": {
       "@opentui/core": ["./node_modules/@opentui/core"],
       "@opentui/keymap": ["./node_modules/@opentui/keymap"],
@@ -12,13 +12,5 @@
       "@opentui/solid": ["./node_modules/@opentui/solid"]
     }
   },
-  // Core's OpenCode 1 API adapter is typed against Kilo's plugin types.
-  "include": [
-    "src/**/*.ts",
-    "tests/**/*.ts",
-    "tsdown.config.ts",
-    "../core/src/v1/**/*.ts",
-    "../core/tests/v1/**/*.ts"
-  ],
-  "exclude": []
+  "include": ["src/**/*.ts", "tests/**/*.ts", "tsdown.config.ts"]
 }

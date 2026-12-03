@@ -1,16 +1,20 @@
 import { EventEmitter } from "node:events";
 import { registerHooks } from "node:module";
 import type { Plugin } from "@opencode/plugin/tui";
-import { BoxRenderable, TextRenderable } from "../opentui-double.ts";
+import {
+  BoxRenderable,
+  TextRenderable,
+} from "../../core/tests/opentui-double.ts";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
       specifier === "@opentui/core" &&
-      /\/v2\/detail-view\.(?:ts|js)$/.test(context.parentURL ?? "")
+      /\/detail-view\.(?:ts|js)$/.test(context.parentURL ?? "")
     ) {
       return {
-        url: new URL("../opentui-double.ts", import.meta.url).href,
+        url: new URL("../../core/tests/opentui-double.ts", import.meta.url)
+          .href,
         shortCircuit: true,
       };
     }

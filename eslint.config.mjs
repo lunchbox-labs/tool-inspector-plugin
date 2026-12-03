@@ -141,18 +141,6 @@ export default defineConfig(
     },
   },
   {
-    // The root tsconfig leaves out core's OpenCode 1 API adapter, which the Kilo package's
-    // tsconfig types against Kilo's plugin types.
-    files: ["packages/core/src/v1/**/*.ts", "packages/core/tests/v1/**/*.ts"],
-    languageOptions: {
-      parserOptions: {
-        projectService: false,
-        project: ["packages/kilo/tsconfig.json"],
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-  },
-  {
     files: ["packages/*/tests/**/*.ts"],
     // Tests supply deliberately partial SDK doubles and Promise-returning async stubs.
     rules: {

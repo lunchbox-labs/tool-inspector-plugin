@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listedTools, toolInspectorRpc } from "../../src/v2/rpc.ts";
+import { listedTools, toolInspectorRpc } from "../src/rpc.ts";
 
 test("the contract is plain JSON Schema with one method", () => {
   assert.equal(toolInspectorRpc.id, "tool-inspector");

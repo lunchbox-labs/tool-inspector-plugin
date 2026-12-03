@@ -6,7 +6,7 @@ import {
   type SchemaLoaders,
   type ZodConverter,
   inputJsonSchema,
-} from "../../src/v2/input-schema.ts";
+} from "../src/input-schema.ts";
 
 const unneeded = (name: string) => () =>
   Promise.reject(new Error(`${name} should not be needed`));

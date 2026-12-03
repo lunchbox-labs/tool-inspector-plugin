@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ScrollBoxRenderable } from "../../core/tests/opentui-double.ts";
-import { createToolInspectorServer } from "../../core/src/v2/server.ts";
-import { toolInspectorRpc } from "../../core/src/v2/rpc.ts";
-import { callOverRpc } from "../../core/tests/v2/rpc-wire.ts";
-import { type Server, fakeHost } from "../../core/tests/v2/tui-harness.ts";
+import { toolInspectorRpc } from "../src/rpc.ts";
+import serverPlugin from "../src/server.ts";
+import { callOverRpc } from "./rpc-wire.ts";
+import { type Server, fakeHost } from "./tui-harness.ts";
 import plugin from "../src/tui.ts";
 
 const readTool = {
@@ -503,7 +503,7 @@ test("a failed read closes the loading dialog with a reason instead of throwing"
 /** The real server part behind the host's RPC, over a registry the test supplies. */
 async function serverPart(registry: () => Promise<unknown[]>): Promise<Server> {
   let tools: Parameters<typeof callOverRpc>[1] | undefined;
-  await createToolInspectorServer().setup({
+  await serverPlugin.setup({
     tool: { list: registry },
     rpc: {
       async register(_contract: unknown, handlers: { tools: typeof tools }) {

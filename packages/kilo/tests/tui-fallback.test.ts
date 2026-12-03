@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { fakeHost } from "../../core/tests/v1/tui-harness.ts";
+import { fakeHost } from "./tui-harness.ts";
 import plugin from "../src/tui.ts";
 
 // Registered after the harness, so this redirect runs first and the viewer can't load.

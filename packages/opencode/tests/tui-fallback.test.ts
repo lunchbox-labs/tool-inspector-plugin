@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { fakeHost } from "../../core/tests/v2/tui-harness.ts";
+import { fakeHost } from "./tui-harness.ts";
 import plugin from "../src/tui.ts";
 
 // Registered after the harness, so this redirect runs first and the view can't load.
@@ -9,7 +9,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
       specifier === "@opentui/core" &&
-      /\/v2\/detail-view\.(?:ts|js)$/.test(context.parentURL ?? "")
+      /\/detail-view\.(?:ts|js)$/.test(context.parentURL ?? "")
     ) {
       return {
         url: new URL("../../core/tests/opentui-unavailable.ts", import.meta.url)

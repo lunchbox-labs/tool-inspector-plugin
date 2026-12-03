@@ -4,11 +4,8 @@ import type {
   AgentToolAccess,
   PermissionAction,
   PermissionRuleInput,
-} from "../../src/access.ts";
-import {
-  type AgentInput,
-  resolveToolAgentAccess,
-} from "../../src/v1/agents.ts";
+} from "@lunchbox-labs/tool-inspector-core";
+import { type AgentInput, resolveToolAgentAccess } from "../src/agents.ts";
 
 const rule = (
   permission: string,

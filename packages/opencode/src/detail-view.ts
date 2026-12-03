@@ -1,6 +1,9 @@
 import type { Plugin } from "@opencode/plugin/tui";
-import type { TextLine, TextTone } from "../schema-text.ts";
-import type { ToolDetail } from "../tool-detail.ts";
+import type {
+  TextLine,
+  TextTone,
+  ToolDetail,
+} from "@lunchbox-labs/tool-inspector-core";
 
 // The host dialog starts a quarter down the screen; its padding plus this view's
 // title, footer, gaps and a margin clear of the status bar take the remaining rows.

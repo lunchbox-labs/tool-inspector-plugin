@@ -1,7 +1,7 @@
 /**
  * Works out which agents may use each tool, following the permission rules
- * hosts with the OpenCode 1 plugin API (Kilo 7.8) apply when they offer tools to
- * a model and when a tool asks for permission.
+ * Kilo 7.8 applies when it offers tools to a model and when a tool asks for
+ * permission.
  *
  * Pass the agents from `client.app.agents()` and either the items of
  * `client.tool.list({ provider, model })` or the ids from `client.tool.ids()`.
@@ -24,7 +24,7 @@ import {
   readMode,
   sameDecision,
   unknownDecision,
-} from "../access.ts";
+} from "@lunchbox-labs/tool-inspector-core";
 
 export interface AgentInput {
   readonly name: string;

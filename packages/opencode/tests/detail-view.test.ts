@@ -3,8 +3,11 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { Plugin } from "@opencode/plugin/tui";
 import { detailText } from "./tui-harness.ts";
-import { BoxRenderable, ScrollBoxRenderable } from "../opentui-double.ts";
-import { createDetailView } from "../../src/v2/detail-view.ts";
+import {
+  BoxRenderable,
+  ScrollBoxRenderable,
+} from "../../core/tests/opentui-double.ts";
+import { createDetailView } from "../src/detail-view.ts";
 
 type Layer = ReturnType<Parameters<Plugin.Context["keymap"]["layer"]>[0]>;
 

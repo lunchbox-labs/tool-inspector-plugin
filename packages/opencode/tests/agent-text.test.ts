@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentAccessLines } from "../../core/src/agent-text.ts";
-import { linesText } from "../../core/src/schema-text.ts";
-import { resolveToolAgentAccess } from "../../core/src/v2/access.ts";
-import { opencodeHost } from "../src/host.ts";
+import {
+  agentAccessLines,
+  linesText,
+} from "@lunchbox-labs/tool-inspector-core";
+import { resolveToolAgentAccess } from "../src/access.ts";
+import { nativeAgents, opencodeHost } from "../src/host.ts";
 
 const allowAll = { action: "*", resource: "*", effect: "allow" } as const;
 const always =
@@ -19,7 +21,7 @@ function render(
   const [access] = resolveToolAgentAccess(
     [{ id: tool.id, permission: tool.permission ?? tool.id }],
     agents,
-    { sessionPermissions, nativeAgents: opencodeHost.nativeAgents },
+    { sessionPermissions, nativeAgents },
   );
   return linesText(agentAccessLines(access, opencodeHost));
 }

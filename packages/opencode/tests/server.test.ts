@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
-import type { SchemaLoaders } from "../../src/v2/input-schema.ts";
-import { listedTools, toolInspectorRpc } from "../../src/v2/rpc.ts";
-import { createToolInspectorServer, listTools } from "../../src/v2/server.ts";
+import type { SchemaLoaders } from "../src/input-schema.ts";
+import { listedTools, toolInspectorRpc } from "../src/rpc.ts";
+import { listTools } from "../src/list-tools.ts";
+import server from "../src/server.ts";
 import { callOverRpc } from "./rpc-wire.ts";
 
 type Registered = Parameters<typeof listTools>[0];
@@ -216,7 +217,7 @@ test("the server part serves the tool list over its RPC until the plugin is unlo
   const { context, registrations } = serverContext(() =>
     Promise.resolve(tools),
   );
-  const plugin = createToolInspectorServer();
+  const plugin = server;
   assert.equal(plugin.id, "tool-inspector");
   const cleanup = await plugin.setup(context);
   assert.equal(registrations.length, 1);
@@ -263,7 +264,7 @@ test("a registry that can't be read fails the call with its reason as a declared
   const { context, registrations } = serverContext(() =>
     Promise.reject(new Error("registry closed")),
   );
-  await createToolInspectorServer().setup(context);
+  await server.setup(context);
   await assert.rejects(
     callOverRpc(toolsMethod, registrations[0].handlers.tools),
     (error) => {
@@ -349,8 +350,5 @@ test("a host that refuses the RPC fails the plugin's setup", async () => {
     tool: { list: () => Promise.resolve([]) },
     rpc: { register: () => Promise.reject(new Error("duplicate rpc")) },
   } as unknown as Plugin.Context;
-  await assert.rejects(
-    async () => createToolInspectorServer().setup(context),
-    /duplicate rpc/,
-  );
+  await assert.rejects(async () => server.setup(context), /duplicate rpc/);
 });

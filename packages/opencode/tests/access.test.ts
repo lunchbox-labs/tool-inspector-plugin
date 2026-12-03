@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AgentToolAccess, PermissionAction } from "../../src/access.ts";
-import { resolveToolAgentAccess } from "../../src/v2/access.ts";
+import type {
+  AgentToolAccess,
+  PermissionAction,
+} from "@lunchbox-labs/tool-inspector-core";
+import { resolveToolAgentAccess } from "../src/access.ts";
 
 const rule = (action: string, effect: PermissionAction, resource = "*") => ({
   action,

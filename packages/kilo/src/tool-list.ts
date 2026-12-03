@@ -1,4 +1,4 @@
-import type { BrowsableTool } from "../tools.ts";
+import type { BrowsableTool } from "@lunchbox-labs/tool-inspector-core";
 
 export interface ModelChoice {
   providerID: string;

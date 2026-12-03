@@ -33,8 +33,8 @@ export interface AccessDecision {
   /** Pattern-specific access in the host's precedence order: a later entry wins over an earlier one when both match. */
   readonly exceptions: readonly PatternAccess[];
   /**
-   * Whether the host offers the tool to the model at all, which each API generation decides its
-   * own way. `undefined` when the rules can't be read.
+   * Whether the host offers the tool to the model at all, which Kilo and OpenCode decide
+   * differently. `undefined` when the rules can't be read.
    */
   readonly offeredToModel: boolean | undefined;
 }

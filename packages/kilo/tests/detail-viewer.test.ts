@@ -3,8 +3,11 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { TuiPluginApi } from "@kilocode/plugin/tui";
 import { detailText } from "./tui-harness.ts";
-import { BoxRenderable, ScrollBoxRenderable } from "../opentui-double.ts";
-import { createDetailViewer } from "../../src/v1/detail-viewer.ts";
+import {
+  BoxRenderable,
+  ScrollBoxRenderable,
+} from "../../core/tests/opentui-double.ts";
+import { createDetailViewer } from "../src/detail-viewer.ts";
 
 function viewerApi(signal = new AbortController().signal) {
   const renderer = Object.assign(new EventEmitter(), { height: 40 });

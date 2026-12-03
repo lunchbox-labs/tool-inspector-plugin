@@ -2,21 +2,21 @@
 
 This document describes the state Tool Inspector keeps across commands, dialogs and host events. Update it in the same PR as any change to these states, their triggers or their exits, following the [state machine conventions](https://github.com/lunchbox-labs/.github/blob/main/agent-guidance/state-machines.md), and cover each transition you add or change in the packages' `tests/` folders. Known bugs belong in issues, not here.
 
-All of this state lives in the private core, `packages/core/src/`, which each host package bundles at build time. Core has one adapter per plugin API, and a host package bundles only its own:
+This state lives in the host packages. The private core, `packages/core/src/`, which each host package bundles at build time, keeps only the shared state at the end:
 
-- [OpenCode 2 plugin API](#opencode-2-plugin-api), `packages/core/src/v2/`, used by the OpenCode package. It has a server part and a TUI part, which OpenCode loads into its server and its TUI. Each keeps its own state and they share none: the TUI part asks the server part for the tool list over an RPC.
-- [OpenCode 1 plugin API](#opencode-1-plugin-api), `packages/core/src/v1/`, used by the Kilo package. It is one TUI plugin.
-- [Shared state](#shared-state), used by both: how a tool's input schema is rendered.
+- [OpenCode 2 plugin API](#opencode-2-plugin-api), in the OpenCode package, `packages/opencode/src/`. It has a server part and a TUI part, which OpenCode loads into its server and its TUI. Each keeps its own state and they share none: the TUI part asks the server part for the tool list over an RPC.
+- [OpenCode 1 plugin API](#opencode-1-plugin-api), in the Kilo package, `packages/kilo/src/`. It is one TUI plugin.
+- [Shared state](#shared-state), in core and used by both: how a tool's input schema is rendered.
 
-Each host package builds its plugin with its own `Host` profile, which changes wording and data, not states: the host's name in messages and notices, the labels for allowed, asks-first and denied access, the notes shown under a tool's name and above its agents, the host's own agents and what to do when the server part doesn't answer.
+Each host package's `Host` profile changes wording and data, not states: the host's name in messages and notices, the labels for allowed, asks-first and denied access and the notes shown above a tool's agents. The OpenCode package's notes under a tool's name, its own agents and what to do when the server part doesn't answer change wording and data the same way.
 
-The plugin keeps no persisted state, no intervals and no retries. Its only deferred work is the microtask that returns from a tool to the list and, in the OpenCode 1 adapter, the detail view's focus timeout.
+The plugin keeps no persisted state, no intervals and no retries. Its only deferred work is the microtask that returns from a tool to the list and, in the Kilo package, the detail view's focus timeout.
 
 ## OpenCode 2 plugin API
 
 ### Server part registration
 
-`createToolInspectorServer` in `packages/core/src/v2/server.ts` registers the `tool-inspector` RPC when OpenCode sets the server part up, and disposes the registration when OpenCode unloads the plugin. It keeps nothing else between calls. If OpenCode refuses the registration, setup rejects and OpenCode reports the plugin as failed. It then doesn't load the entry's TUI part either, so there is no `/tools`; only a TUI part loaded from `cli.json` as well would run, and it finds no RPC.
+The server part in `packages/opencode/src/server.ts` registers the `tool-inspector` RPC when OpenCode sets the server part up, and disposes the registration when OpenCode unloads the plugin. It keeps nothing else between calls. If OpenCode refuses the registration, setup rejects and OpenCode reports the plugin as failed. It then doesn't load the entry's TUI part either, so there is no `/tools`; only a TUI part loaded from `cli.json` as well would run, and it finds no RPC.
 
 ```mermaid
 stateDiagram-v2
@@ -29,7 +29,7 @@ stateDiagram-v2
 
 ### Tool list call
 
-Each `tools` call reads OpenCode's tool registry again and converts every tool's input with `inputJsonSchema` in `packages/core/src/v2/input-schema.ts`. A registry that can't be read fails the call with the contract's declared error, `failed`, which carries the reason to the caller; the host replaces the reason of any other failure with "RPC call failed". One tool's input never fails the call: it is listed with the reason in `inputError` instead of `input`. A tool's `permission` option counts only when it is a non-empty string; otherwise the tool is checked under its own id.
+Each `tools` call reads OpenCode's tool registry again and converts every tool's input with `inputJsonSchema` in `packages/opencode/src/input-schema.ts`. A registry that can't be read fails the call with the contract's declared error, `failed`, which carries the reason to the caller; the host replaces the reason of any other failure with "RPC call failed". One tool's input never fails the call: it is listed with the reason in `inputError` instead of `input`. A tool's `permission` option counts only when it is a non-empty string; otherwise the tool is checked under its own id.
 
 The cases follow the order of the host's own conversion (`packages/core/src/tool/runtime.ts` in OpenCode's source):
 
@@ -54,7 +54,7 @@ stateDiagram-v2
 
 ### Browser dialog controller
 
-`registerToolBrowser` in `packages/core/src/v2/tui.ts` keeps `revision`, `showing`, `activeRead` and `disposed`, changed by `close`, `invalidate`, `display`, `open`, `views.list`, `views.detail`, the `location.shutdown` watcher and the plugin's cleanup. Every displayed dialog gets a revision, and stale close notices and late reads compare against it and do nothing. Each step takes a `sameView` check from `viewContext`, which holds while the directory, route and session are unchanged and the plugin is active.
+`registerToolBrowser` in `packages/opencode/src/tui.ts` keeps `revision`, `showing`, `activeRead` and `disposed`, changed by `close`, `invalidate`, `display`, `open`, `views.list`, `views.detail`, the `location.shutdown` watcher and the plugin's cleanup. Every displayed dialog gets a revision, and stale close notices and late reads compare against it and do nothing. Each step takes a `sameView` check from `viewContext`, which holds while the directory, route and session are unchanged and the plugin is active.
 
 OpenCode's dialogs differ from the OpenCode 1 API's in ways the controller follows: the list and the loading alert are promises that settle after the host has removed them, a shown dialog replaces every other and calls their close notices first, and Escape calls the top dialog's close notice before removing it.
 
@@ -95,13 +95,13 @@ stateDiagram-v2
 
 ### Catalog read
 
-Each `/tools` read in `packages/core/src/v2/tui.ts` calls the server part's `tools` method for the current location's directory, or the host's default location when the TUI has none, while `readAgents` asks for the same directory's agents in parallel. Both name the location by directory alone, which is what the host's server resolves it by.
+Each `/tools` read in `packages/opencode/src/tui.ts` calls the server part's `tools` method for the current location's directory, or the host's default location when the TUI has none, while `readAgents` asks for the same directory's agents in parallel. Both name the location by directory alone, which is what the host's server resolves it by.
 
 - If the host answers `rpc.unavailable` or `rpc.method_not_found`, the read fails with a message that the server part didn't answer and the profile's hint, which is short enough for a toast. The host answers that way when no plugin serves the RPC and also while it closes or reloads the location, so the hint covers both.
 - If the call fails with the server part's declared error, the read fails with its reason. If the host answers `rpc.internal`, it has written the reason to its own log, in an entry with `rpc=tool-inspector`, and withheld it from the caller, and the read fails with a message that says to search the log for that. If it answers `rpc.invalid_output`, it has logged nothing and its message is the reason, which the read fails with.
 - Any other failure, or an answer that isn't a tool list, fails the read with its reason.
 - Tools are listed by name. One whose input the server part couldn't convert shows that reason in place of its fields. A tool's detail starts with the profile's notes for that tool and, for a tool that runs in Code Mode, a note naming the agents that get it as a direct tool: those whose rules deny `execute` outright and don't withhold the tool itself. When there are none it says so, and when the agents' rules are unknown it says that agents denied `execute` get it directly. Code Mode's own input and description, where a tool has them, are further sections.
-- `readAgents` and `resolveToolAgentAccess` in `packages/core/src/v2/access.ts` add each tool's agent access, applying the current session's own rules after each agent's. Outside a session there are no session rules. A session the TUI's store doesn't hold is fetched once with the host's session sync. One that still isn't there, or whose read or sync throws, isn't a session without rules: its rules are unknown, which makes every agent's access unknown. If the agents can't be read, the detail leaves out its Agents section and a notice says why.
+- `readAgents` and `resolveToolAgentAccess` in `packages/opencode/src/access.ts` add each tool's agent access, applying the current session's own rules after each agent's. Outside a session there are no session rules. A session the TUI's store doesn't hold is fetched once with the host's session sync. One that still isn't there, or whose read or sync throws, isn't a session without rules: its rules are unknown, which makes every agent's access unknown. If the agents can't be read, the detail leaves out its Agents section and a notice says why.
 
 ```mermaid
 stateDiagram-v2
@@ -119,7 +119,7 @@ stateDiagram-v2
 
 ### Detail view
 
-`detailView` in `packages/core/src/v2/tui.ts` memoizes the promise from `createDetailView` in `packages/core/src/v2/detail-view.ts`, started by the first `/tools`. If importing `@opentui/core` fails, one warning toast says details show as plain text, in the host's own alert. Both the scrollable view and the plain-text fallback last until the plugin is deactivated.
+`detailView` in `packages/opencode/src/tui.ts` memoizes the promise from `createDetailView` in `packages/opencode/src/detail-view.ts`, started by the first `/tools`. If importing `@opentui/core` fails, one warning toast says details show as plain text, in the host's own alert. Both the scrollable view and the plain-text fallback last until the plugin is deactivated.
 
 ```mermaid
 stateDiagram-v2
@@ -154,7 +154,7 @@ stateDiagram-v2
 
 ### Browser dialog controller
 
-`registerToolBrowser` in `packages/core/src/v1/tui.ts` keeps `revision`, `showing` and `activeRead`, changed by `close`, `display`, `open`, `views.list`, `views.detail` and the `server.instance.disposed` watcher. Every displayed dialog gets a revision, and stale host close callbacks and late reads compare against it and do nothing. Each step takes a `sameView` check from `viewContext`, which holds while the directory, route and session are unchanged and the plugin lifecycle is not aborted.
+`registerToolBrowser` in `packages/kilo/src/tui.ts` keeps `revision`, `showing` and `activeRead`, changed by `close`, `display`, `open`, `views.list`, `views.detail` and the `server.instance.disposed` watcher. Every displayed dialog gets a revision, and stale host close callbacks and late reads compare against it and do nothing. Each step takes a `sameView` check from `viewContext`, which holds while the directory, route and session are unchanged and the plugin lifecycle is not aborted.
 
 - `/tools` or the palette's "Browse tools" opens a "Loading tools" alert and starts a catalog read, from any state. Running it during a read aborts the previous read.
 - A read that resolves for the current revision and view shows the tool list, with one toast for any notices first. A failed read or an empty catalog closes with a toast. A read for a changed view closes without one.
@@ -190,7 +190,7 @@ stateDiagram-v2
 
 ### Detail viewer
 
-`viewer` in `packages/core/src/v1/tui.ts` memoizes the promise from `createDetailViewer` in `packages/core/src/v1/detail-viewer.ts`, started by the first `/tools`. If importing `@opentui/core` fails, one warning toast says details show as plain text. Both the scrollable viewer and the plain-text fallback last for the plugin's lifetime.
+`viewer` in `packages/kilo/src/tui.ts` memoizes the promise from `createDetailViewer` in `packages/kilo/src/detail-viewer.ts`, started by the first `/tools`. If importing `@opentui/core` fails, one warning toast says details show as plain text. Both the scrollable viewer and the plain-text fallback last for the plugin's lifetime.
 
 ```mermaid
 stateDiagram-v2
@@ -204,7 +204,7 @@ stateDiagram-v2
 
 ### Catalog read
 
-Each `/tools` read in `packages/core/src/v1/tui.ts` collects `modelFailure`, `listFailure` and `agentsFailure` while `agentsRead` runs in parallel.
+Each `/tools` read in `packages/kilo/src/tui.ts` collects `modelFailure`, `listFailure` and `agentsFailure` while `agentsRead` runs in parallel.
 
 - `chooseModel` takes the model of the session's latest user message, then the configured `model` when its provider is connected or no provider is listed, then the default of the first connected provider that has one, then none. A failed providers request is kept as `modelFailure`.
 - The tool list comes from `tool.list` for that model. If it fails, returns the wrong shape or there is no model, it falls back to `tool.ids` with names only and a notice. If `tool.ids` errors or returns the wrong shape too, the read fails.

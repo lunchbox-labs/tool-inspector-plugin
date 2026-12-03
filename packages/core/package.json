@@ -6,20 +6,6 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./v1": "./src/v1/index.ts",
-    "./v2/rpc": "./src/v2/rpc.ts",
-    "./v2/server": "./src/v2/server.ts",
-    "./v2/tui": "./src/v2/tui.ts"
-  },
-  "devDependencies": {
-    "@opencode/client": "2.4.3",
-    "@opencode/plugin": "2.4.3",
-    "@opencode/theme": "2.4.3",
-    "@opentui/core": "0.9.9",
-    "@opentui/keymap": "0.9.9",
-    "@opentui/solid": "0.9.9",
-    "effect": "4.1.0",
-    "solid-js": "1.9.17"
+    ".": "./src/index.ts"
   }
 }

@@ -1,7 +1,7 @@
 /**
- * Works out which agents may use each tool, following the permission rules a
- * host with the OpenCode 2 plugin API applies when it offers tools to a model
- * and when a tool asks for permission.
+ * Works out which agents may use each tool, following the permission rules
+ * OpenCode 2 applies when it offers tools to a model and when a tool asks for
+ * permission.
  *
  * Each agent's `permissions` already combine the host's defaults, the
  * configured rules and the agent's own. The host applies them and then the
@@ -23,7 +23,7 @@ import {
   isPermissionAction,
   readMode,
   unknownDecision,
-} from "../access.ts";
+} from "@lunchbox-labs/tool-inspector-core";
 
 export interface ToolPermission {
   readonly id: string;

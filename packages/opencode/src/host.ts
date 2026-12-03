@@ -8,8 +8,8 @@ const outsideProject = [
 ];
 
 /**
- * OpenCode 2 settles some calls beyond the configured rules and withholds a few tools by model,
- * so its notes say what a tool's agents section leaves out.
+ * OpenCode 2 settles some calls beyond the configured rules, so its notes say what a tool's
+ * agents section leaves out.
  */
 export const opencodeHost: Host = {
   name: "OpenCode",
@@ -33,21 +33,33 @@ export const opencodeHost: Host = {
       ],
     },
   },
-  toolNotes: {
-    edit: editingByModel,
-    write: editingByModel,
-    patch: editingByModel,
-    websearch: ["Offered only when a web search provider is set up."],
-  },
-  nativeAgents: [
-    "build",
-    "plan",
-    "general",
-    "explore",
-    "compaction",
-    "title",
-    "summary",
-  ],
-  serverPartHint:
-    'If the package is in cli.json, move it to "plugins" in opencode.jsonc; otherwise run /tools again.',
 };
+
+/**
+ * Notes about a tool that hold whichever agent uses it, by tool id, shown under its name. OpenCode
+ * withholds a few tools by model or setup, which its tool registry doesn't show.
+ */
+export const toolNotes: Readonly<Record<string, readonly string[]>> = {
+  edit: editingByModel,
+  write: editingByModel,
+  patch: editingByModel,
+  websearch: ["Offered only when a web search provider is set up."],
+};
+
+/**
+ * OpenCode's own agents, which its agent list doesn't mark. A tool's detail leaves out the hidden
+ * ones, such as `title`, which never take tool calls.
+ */
+export const nativeAgents: readonly string[] = [
+  "build",
+  "plan",
+  "general",
+  "explore",
+  "compaction",
+  "title",
+  "summary",
+];
+
+/** What to do when the TUI part gets no answer from this plugin's server part. */
+export const serverPartHint =
+  'If the package is in cli.json, move it to "plugins" in opencode.jsonc; otherwise run /tools again.';

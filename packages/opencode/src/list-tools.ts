@@ -1,12 +1,11 @@
 import type { Plugin } from "@opencode/plugin";
-import { errorText } from "../errors.ts";
 import {
   type EffectSchemas,
   type SchemaLoaders,
   type ZodConverter,
   inputJsonSchema,
 } from "./input-schema.ts";
-import { type ListedTool, type ToolsOutput, toolInspectorRpc } from "./rpc.ts";
+import type { ListedTool, ToolsOutput } from "./rpc.ts";
 
 type RegisteredTool = Awaited<
   ReturnType<Plugin.Context["tool"]["list"]>
@@ -92,29 +91,4 @@ export async function listTools(
     });
   }
   return { tools };
-}
-
-/**
- * The server part for a host with the OpenCode 2 plugin API. Such a host lists its tools to
- * server plugins only, so this part answers the TUI part's request for them.
- */
-export function createToolInspectorServer(
-  loaders: SchemaLoaders = hostLoaders,
-): Plugin.Plugin {
-  return {
-    id: toolInspectorRpc.id,
-    async setup(context) {
-      const registration = await context.rpc.register(toolInspectorRpc, {
-        async tools(_input, call) {
-          try {
-            return await listTools(await context.tool.list(), loaders);
-          } catch (error) {
-            // The host replaces any other failure's reason with "RPC call failed".
-            return call.error("failed", errorText(error), {});
-          }
-        },
-      });
-      return () => registration.dispose();
-    },
-  };
 }

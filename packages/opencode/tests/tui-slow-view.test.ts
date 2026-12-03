@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { releaseOpenTui } from "../../core/tests/opentui-gate.ts";
-import { fakeHost } from "../../core/tests/v2/tui-harness.ts";
+import { fakeHost } from "./tui-harness.ts";
 import plugin from "../src/tui.ts";
 
 // Registered after the harness, so this redirect runs first. Each import gets its own module,
@@ -12,7 +12,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
       specifier === "@opentui/core" &&
-      /\/v2\/detail-view\.(?:ts|js)$/.test(context.parentURL ?? "")
+      /\/detail-view\.(?:ts|js)$/.test(context.parentURL ?? "")
     ) {
       const url = new URL("../../core/tests/opentui-gated.ts", import.meta.url);
       url.search = String(imports++);
