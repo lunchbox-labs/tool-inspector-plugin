@@ -927,8 +927,10 @@ test("every schema keyword with a huge value renders quickly and within the line
     ...["examples", "example", "format", "contentEncoding", "contentMediaType"],
     ...["contentSchema", "nullable", "discriminator"],
   ];
+  const huge = "x".repeat(50_000_000);
   const values: Record<string, unknown> = {
-    "a long string": "x".repeat(50_000_000),
+    "a long string": huge,
+    "a long string in a list": [huge, "null"],
     "many values": Array.from({ length: 10_000 }, (_, index) => `v${index}`),
     "many keys": Object.fromEntries(
       Array.from({ length: 10_000 }, (_, index) => [`k${index}`, index]),
@@ -950,6 +952,22 @@ test("every schema keyword with a huge value renders quickly and within the line
       type: "object",
       properties: sharedBy,
       definitions: { Shared: schema },
+    }),
+    // A zod-style recursive definition names its own type wherever it refers to itself.
+    "recursive definition": (schema) => ({
+      type: "object",
+      properties: { p: { $ref: "#/definitions/__schema0" } },
+      definitions: {
+        __schema0: {
+          ...(schema as object),
+          properties: Object.fromEntries(
+            Array.from({ length: 400 }, (_, index) => [
+              `n${index}`,
+              { $ref: "#/definitions/__schema0" },
+            ]),
+          ),
+        },
+      },
     }),
     "union option": (schema) => ({
       type: "object",

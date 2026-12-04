@@ -422,7 +422,7 @@ function recursiveTypeName(reference: string, rendering: Rendering): string {
   const target = referenceTarget(rendering.root, reference);
   const type = target === undefined ? undefined : ownType(target.schema);
   if (type !== undefined) {
-    return type;
+    return shortened(type, maximumLineLength);
   }
   const path =
     rendering.typedFields.get(reference) ??
@@ -531,7 +531,10 @@ function typeName(
       ? "any"
       : namedValues(
           typeNames,
-          (item) => (item === "array" ? (array ??= arrayName()) : String(item)),
+          (item) =>
+            item === "array"
+              ? (array ??= arrayName())
+              : shortened(String(item), maximumLineLength),
           " | ",
         );
   }
