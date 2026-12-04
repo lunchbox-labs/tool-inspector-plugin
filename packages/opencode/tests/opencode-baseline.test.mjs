@@ -106,8 +106,14 @@ test("core is private source bundled into this package, which depends on nothing
   // stays external in the bundle and must be a dependency of this package. The host supplies
   // the bundle's own imports, @opentui/core and effect.
   assert.equal(core.private, true);
-  assert.equal(lock.packages["packages/core"].dependencies, undefined);
-  assert.equal(core.dependencies, undefined);
+  const coreDependency =
+    "Core imports no package. If it needs a runtime dependency all the same, add it to each host package's dependencies and to deps.onlyImport in both tsdown.config.ts files, and update the layout test and both host packages' baseline and package tests";
+  assert.equal(
+    lock.packages["packages/core"].dependencies,
+    undefined,
+    coreDependency,
+  );
+  assert.equal(core.dependencies, undefined, coreDependency);
   assert.equal(core.peerDependencies, undefined);
   // Core's sources import no package, so it needs none to typecheck either.
   assert.equal(core.devDependencies, undefined);
@@ -119,6 +125,6 @@ test("core is private source bundled into this package, which depends on nothing
   ]) {
     assert.equal(Object.hasOwn(manifest[field] ?? {}, core.name), false, field);
   }
-  assert.equal(manifest.dependencies, undefined);
+  assert.equal(manifest.dependencies, undefined, coreDependency);
   assert.equal(manifest.peerDependencies, undefined);
 });

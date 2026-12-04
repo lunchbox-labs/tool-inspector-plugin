@@ -67,7 +67,7 @@ Each tool has its `id`, `description`, the `permission` action OpenCode checks f
 
 | Command | Coverage |
 | --- | --- |
-| `npm run check` | Typechecking, lint, formatting and unit tests for every package |
+| `npm run check` | Typechecking, lint, formatting and unit tests for every package, and checks of the docs' links, the state machines document's references, the shared version and the agent tooling layout |
 | `npm run test:package` | Each host package's tarball installed on its own outside the workspace: core bundled in and not installed, only the expected imports left external, and each export loaded and typechecked. For OpenCode that includes the server part listing tools through the installed `effect` |
 | `npm run test:native` | With `NATIVE_HOST=kilo`, the packed Kilo package in a real Kilo CLI TUI: live APIs, filtering, details, paging, Escape and repeated opens. With `NATIVE_HOST=opencode`, the packed OpenCode package's server part in a real OpenCode server: loaded from one `plugins` entry, listing OpenCode's own tools over the plugin RPC |
 

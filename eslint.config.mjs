@@ -141,6 +141,37 @@ export default defineConfig(
     },
   },
   {
+    files: ["packages/*/src/**/*.ts"],
+    rules: {
+      // The packages declare no dependencies: the host supplies these at run time. A static value
+      // import would stop the whole plugin from loading where the host doesn't, while a dynamic
+      // import() can fail into a fallback.
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@opencode/*",
+                "@kilocode/*",
+                "@opentui/*",
+                "effect",
+                "effect/*",
+                "solid-js",
+                "solid-js/*",
+                "zod",
+                "zod/*",
+              ],
+              allowTypeImports: true,
+              message:
+                "The host supplies this package at run time and the plugin declares no dependencies: use `import type` for its types and `await import()` for its values, with a fallback for when it fails.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["packages/*/tests/**/*.ts"],
     // Tests supply deliberately partial SDK doubles and Promise-returning async stubs.
     rules: {

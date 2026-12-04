@@ -67,12 +67,28 @@ test("TUI dev dependencies match the copies every supported Kilo host loads", ()
   assert.equal(resolved("solid-js").version, "1.9.12");
 });
 
+test("the package is TUI-only", () => {
+  // Kilo loads a package's root export as a server plugin, so a root or ./server export would
+  // run this TUI plugin in Kilo's server.
+  assert.deepEqual(Object.keys(manifest.exports), ["./tui"]);
+  assert.deepEqual(manifest.exports["./tui"], {
+    types: "./dist/tui.d.ts",
+    default: "./dist/tui.js",
+  });
+});
+
 test("core is private source bundled into this package, which depends on nothing", () => {
   // Core is never published, so nothing may install it; any runtime dependency it gains
   // stays external in the bundle and must be a dependency of this package.
   assert.equal(core.private, true);
-  assert.equal(lock.packages["packages/core"].dependencies, undefined);
-  assert.equal(core.dependencies, undefined);
+  const coreDependency =
+    "Core imports no package. If it needs a runtime dependency all the same, add it to each host package's dependencies and to deps.onlyImport in both tsdown.config.ts files, and update the layout test and both host packages' baseline and package tests";
+  assert.equal(
+    lock.packages["packages/core"].dependencies,
+    undefined,
+    coreDependency,
+  );
+  assert.equal(core.dependencies, undefined, coreDependency);
   assert.equal(core.peerDependencies, undefined);
   for (const field of [
     "dependencies",
@@ -82,6 +98,6 @@ test("core is private source bundled into this package, which depends on nothing
   ]) {
     assert.equal(Object.hasOwn(manifest[field] ?? {}, core.name), false, field);
   }
-  assert.equal(manifest.dependencies, undefined);
+  assert.equal(manifest.dependencies, undefined, coreDependency);
   assert.equal(manifest.peerDependencies, undefined);
 });
