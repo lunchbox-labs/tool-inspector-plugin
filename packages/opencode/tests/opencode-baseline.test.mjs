@@ -125,6 +125,10 @@ test("core is private source bundled into this package, which depends on nothing
   ]) {
     assert.equal(Object.hasOwn(manifest[field] ?? {}, core.name), false, field);
   }
-  assert.equal(manifest.dependencies, undefined, coreDependency);
+  assert.equal(
+    manifest.dependencies,
+    undefined,
+    "The host supplies the packages this package imports at run time, and core is bundled in. If this package's own code needs a runtime dependency all the same, add it to its dependencies and to deps.onlyImport in its tsdown.config.ts, and update this test and its package test",
+  );
   assert.equal(manifest.peerDependencies, undefined);
 });
