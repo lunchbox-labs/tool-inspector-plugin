@@ -198,33 +198,3 @@ test("installation examples on user pages name packages without a version", asyn
     );
   }
 });
-
-test("every repository file and symbol the state machines document names exists", async (t) => {
-  const document = "docs/state-machines.md";
-  if (!existsSync(join(root, document))) {
-    t.skip(`no ${document}`);
-    return;
-  }
-  const lines = (await read(document)).split("\n");
-  for (const [index, line] of lines.entries()) {
-    const where = `${document}:${index + 1}`;
-    for (const match of line.matchAll(/`(packages\/[\w./-]+)`/g)) {
-      // OpenCode's own source has a packages/ folder too.
-      const upstream = /OpenCode's source|upstream/.test(line);
-      assert.ok(
-        upstream || existsSync(join(root, match[1])),
-        `${where} names ${match[1]}, which doesn't exist`,
-      );
-    }
-    for (const match of line.matchAll(
-      /`([A-Za-z_$][\w$]*)` in `(packages\/[\w./-]+\.ts)`/g,
-    )) {
-      const [, symbol, path] = match;
-      assert.match(
-        await read(path),
-        new RegExp(`\\b${symbol.replaceAll("$", "\\$")}\\b`),
-        `${where} says ${symbol} is in ${path}, which doesn't mention it`,
-      );
-    }
-  }
-});

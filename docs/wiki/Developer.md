@@ -7,7 +7,7 @@ For contributors and maintainers working on Tool Inspector:
 - [RPC](#rpc): the tool list the OpenCode package serves to other clients.
 - [Publishing](Publishing): trusted publisher setup and the release workflow.
 
-The plugin's state machines are documented in [docs/state-machines.md](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/docs/state-machines.md). These wiki pages are published from [docs/wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/tree/main/docs/wiki) on every push to `main` that changes them; change them there.
+These wiki pages are published from [docs/wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/tree/main/docs/wiki) on every push to `main` that changes them; change them there.
 
 The repository's [AGENTS.md](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/AGENTS.md) remains the authoritative machine instructions. [User documentation](Home#user-documentation) covers installation and everyday use.
 
@@ -67,7 +67,7 @@ Each tool has its `id`, `description`, the `permission` action OpenCode checks f
 
 | Command | Coverage |
 | --- | --- |
-| `npm run check` | Typechecking, lint, formatting and unit tests for every package, and checks of the docs' links, the state machines document's references, the shared version and the agent tooling layout |
+| `npm run check` | Typechecking, lint, formatting and unit tests for every package, and checks of the docs' links, the shared version and the agent tooling layout |
 | `npm run test:package` | Each host package's tarball installed on its own outside the workspace: core bundled in and not installed, only the expected imports left external, and each export loaded and typechecked. For OpenCode that includes the server part listing tools through the installed `effect` |
 | `npm run test:native` | With `NATIVE_HOST=kilo`, the packed Kilo package in a real Kilo CLI TUI: live APIs, filtering, details, paging, Escape and repeated opens. With `NATIVE_HOST=opencode`, the packed OpenCode package's server part in a real OpenCode server: loaded from one `plugins` entry, listing OpenCode's own tools over the plugin RPC |
 
