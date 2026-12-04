@@ -908,3 +908,77 @@ test("nullable unions list each option's fields, directly and inside array items
     ].join("\n"),
   );
 });
+
+test("every schema keyword with a huge value renders quickly and within the line length", () => {
+  // JSON Schema 2020-12 and draft-07 keywords, and the OpenAPI ones some tools send.
+  const keywords = [
+    ...["$id", "$schema", "$ref", "$anchor", "$dynamicRef", "$dynamicAnchor"],
+    ...["$vocabulary", "$comment", "$defs", "definitions", "$recursiveRef"],
+    ...["$recursiveAnchor", "prefixItems", "items", "additionalItems"],
+    ...["contains", "properties", "additionalProperties", "patternProperties"],
+    ...["dependentSchemas", "dependencies", "propertyNames", "if", "then"],
+    ...["else", "allOf", "anyOf", "oneOf", "not", "unevaluatedItems"],
+    ...["unevaluatedProperties", "type", "enum", "const", "multipleOf"],
+    ...["maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum"],
+    ...["maxLength", "minLength", "pattern", "maxItems", "minItems"],
+    ...["uniqueItems", "maxContains", "minContains", "maxProperties"],
+    ...["minProperties", "required", "dependentRequired", "title"],
+    ...["description", "default", "deprecated", "readOnly", "writeOnly"],
+    ...["examples", "example", "format", "contentEncoding", "contentMediaType"],
+    ...["contentSchema", "nullable", "discriminator"],
+  ];
+  const values: Record<string, unknown> = {
+    "a long string": "x".repeat(50_000_000),
+    "many values": Array.from({ length: 10_000 }, (_, index) => `v${index}`),
+    "many keys": Object.fromEntries(
+      Array.from({ length: 10_000 }, (_, index) => [`k${index}`, index]),
+    ),
+    "long strings": Array.from({ length: 1_000 }, (_, index) =>
+      `${index}`.padEnd(10_000, "x"),
+    ),
+  };
+  // A definition shared by as many fields as a view shows multiplies any work done per use.
+  const sharedBy = Object.fromEntries(
+    Array.from({ length: 400 }, (_, index) => [
+      `p${index}`,
+      { $ref: "#/definitions/Shared" },
+    ]),
+  );
+  const positions: Record<string, (schema: unknown) => unknown> = {
+    root: (schema) => schema,
+    "shared definition": (schema) => ({
+      type: "object",
+      properties: sharedBy,
+      definitions: { Shared: schema },
+    }),
+    "union option": (schema) => ({
+      type: "object",
+      properties: {
+        p: {
+          anyOf: [
+            { type: "object", properties: { a: { type: "string" } } },
+            { type: "object", properties: { b: { type: "string" } } },
+            schema,
+          ],
+        },
+      },
+    }),
+  };
+  for (const [position, place] of Object.entries(positions)) {
+    for (const [kind, value] of Object.entries(values)) {
+      for (const keyword of keywords) {
+        const started = performance.now();
+        const lines = schemaLines(place({ [keyword]: value }));
+        const elapsed = performance.now() - started;
+        const where = `${keyword} with ${kind} in a ${position}`;
+        assert.ok(elapsed < 2_000, `${where} took ${Math.round(elapsed)} ms`);
+        const longest = Math.max(
+          ...linesText(lines)
+            .split("\n")
+            .map((line) => line.length),
+        );
+        assert.ok(longest <= 400, `${where} has a line of ${longest}`);
+      }
+    }
+  }
+});
