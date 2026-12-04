@@ -1,6 +1,6 @@
 ---
 name: opencode-user-review
-description: Use when changes affect tool listing, tool details, input editing, tool calls, diagnostics or user-facing documentation.
+description: Use when changes affect tool listing, tool details, diagnostics or user-facing documentation.
 tools: Read, Glob, Grep
 ---
 

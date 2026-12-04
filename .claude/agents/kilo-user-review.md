@@ -1,6 +1,6 @@
 ---
 name: kilo-user-review
-description: Use when changes affect tool listing, tool details, input editing, tool calls, diagnostics or user-facing documentation that Kilo users see.
+description: Use when changes affect tool listing, tool details, diagnostics or user-facing documentation that Kilo users see.
 tools: Read, Glob, Grep
 ---
 
