@@ -31,12 +31,17 @@ test("published package has no OpenCode engine gate and retains the Node require
   assert.equal(entry.engines.node, manifest.engines.node);
 });
 
-test("SDK and plugin build dependencies share one exact version within the supported host range", async () => {
+const hostPackages = [
+  "@opencode/client",
+  "@opencode/plugin",
+  "@opencode/theme",
+];
+
+test("OpenCode build dependencies share one exact version within the supported host range", async () => {
   const support = JSON.parse(
     await readFile(new URL("./opencode.json", import.meta.url), "utf8"),
   );
-  const plugin = manifest.devDependencies["@opencode-ai/plugin"];
-  assert.equal(manifest.devDependencies["@opencode-ai/sdk"], plugin);
+  const plugin = manifest.devDependencies["@opencode/plugin"];
   assert.match(plugin, /^\d+\.\d+\.\d+$/);
   const [major, minor, patch] = plugin.split(".").map(Number);
   const [floorMajor, floorMinor, floorPatch] = support.floor
@@ -47,42 +52,65 @@ test("SDK and plugin build dependencies share one exact version within the suppo
     major === floorMajor && minor === floorMinor && patch >= floorPatch,
     `${plugin} is below the supported floor ${support.floor}`,
   );
-  for (const name of ["@opencode-ai/plugin", "@opencode-ai/sdk"]) {
+  for (const name of hostPackages) {
+    assert.equal(manifest.devDependencies[name], plugin, name);
     assert.equal(resolved(name).version, plugin, name);
   }
+  // The packages of the OpenCode 1 plugin API must not come back.
+  for (const name of Object.keys(manifest.devDependencies)) {
+    assert.doesNotMatch(name, /^@opencode-ai\//);
+  }
 });
 
-test("TUI dev dependencies match the copies every supported OpenCode host loads", () => {
-  // OpenCode 1.19.x maps a plugin's @opentui/* and solid-js imports to its own
-  // bundled copies (@opentui 0.4.5 and a patched solid-js 1.9.10). Building
-  // against newer releases would let code use APIs no supported host provides.
-  // solid-js stays at 1.9.12, the exact peer of @opentui 0.4.5.
+test("runtime build dependencies match the copies the supported OpenCode host loads", () => {
+  // OpenCode 2.4.x maps a plugin's @opentui/* and solid-js imports to its own
+  // copies (@opentui 0.9.9 and solid-js 1.9.17), and its effect import to the
+  // one @opencode/plugin depends on. Building against newer releases would let
+  // code use APIs no supported host provides.
   for (const name of ["@opentui/core", "@opentui/keymap", "@opentui/solid"]) {
-    assert.equal(manifest.devDependencies[name], "0.4.5", name);
-    assert.equal(resolved(name).version, "0.4.5", name);
+    assert.equal(manifest.devDependencies[name], "0.9.9", name);
+    assert.equal(resolved(name).version, "0.9.9", name);
   }
-  assert.equal(manifest.devDependencies["solid-js"], "1.9.12");
-  assert.equal(resolved("solid-js").version, "1.9.12");
+  assert.equal(manifest.devDependencies["solid-js"], "1.9.17");
+  assert.equal(resolved("solid-js").version, "1.9.17");
+  const effect = resolved("@opencode/plugin").dependencies.effect;
+  assert.match(effect, /^\d+\.\d+\.\d+$/);
+  assert.equal(manifest.devDependencies.effect, effect);
+  assert.equal(resolved("effect").version, effect);
 });
 
-test("core is typed against the same OpenCode build dependencies", () => {
-  // Core's sources take OpenCode's TUI types; the Kilo package adapts its API to them.
-  for (const [name, version] of Object.entries(manifest.devDependencies)) {
-    assert.equal(core.devDependencies[name], version, name);
+test("the package has a server part, a TUI part and their RPC contract", () => {
+  // OpenCode 2 lists tools to server plugins only. It loads the root or ./server export as the
+  // server part and ./tui as the TUI part of one "plugins" entry.
+  assert.deepEqual(Object.keys(manifest.exports), [
+    ".",
+    "./server",
+    "./tui",
+    "./rpc",
+  ]);
+  assert.deepEqual(manifest.exports["."], manifest.exports["./server"]);
+  for (const [path, file] of [
+    ["./server", "server"],
+    ["./tui", "tui"],
+    ["./rpc", "rpc"],
+  ]) {
+    assert.deepEqual(manifest.exports[path], {
+      types: `./dist/${file}.d.ts`,
+      default: `./dist/${file}.js`,
+    });
   }
-  assert.deepEqual(
-    Object.keys(core.devDependencies).sort(),
-    Object.keys(manifest.devDependencies).sort(),
-  );
 });
 
 test("core is private source bundled into this package, which depends on nothing", () => {
   // Core is never published, so nothing may install it; any runtime dependency it gains
-  // stays external in the bundle and must be a dependency of this package.
+  // stays external in the bundle and must be a dependency of this package. The host supplies
+  // the bundle's own imports, @opentui/core and effect.
   assert.equal(core.private, true);
   assert.equal(lock.packages["packages/core"].dependencies, undefined);
   assert.equal(core.dependencies, undefined);
   assert.equal(core.peerDependencies, undefined);
+  // Core's sources import no package, so it needs none to typecheck either.
+  assert.equal(core.devDependencies, undefined);
   for (const field of [
     "dependencies",
     "devDependencies",

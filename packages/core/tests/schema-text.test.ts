@@ -148,8 +148,8 @@ test("local references are followed and recursive ones are named instead of expa
   );
 });
 
-test("references into $defs resolve under definitions, as OpenCode serves zod tools", () => {
-  // OpenCode 1.19 renames zod's `$defs` to `definitions` but leaves the references as they were.
+test("references into $defs resolve under definitions, as Kilo serves zod tools", () => {
+  // Kilo 7.8 renames zod's `$defs` to `definitions` but leaves the references as they were.
   assert.equal(
     render({
       $schema: "https://json-schema.org/draft/2020-12/schema",

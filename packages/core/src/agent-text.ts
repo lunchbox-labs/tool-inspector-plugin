@@ -2,7 +2,7 @@ import type {
   AccessDecision,
   AgentToolAccess,
   ToolAgentAccess,
-} from "./agents.ts";
+} from "./access.ts";
 import type { AccessNotes, Host } from "./host.ts";
 import type { TextLine, TextSegment } from "./schema-text.ts";
 

@@ -1,0 +1,133 @@
+import type { BrowsableTool } from "@lunchbox-labs/tool-inspector-core";
+
+export interface ModelChoice {
+  providerID: string;
+  modelID: string;
+}
+
+/** Where the browsed model came from, since the next prompt may use another. */
+export type ModelSource = "session" | "configured" | "provider default";
+
+export interface ChosenModel extends ModelChoice {
+  source: ModelSource;
+}
+
+const sourceLabels: Record<ModelSource, string> = {
+  session: "this session's model",
+  configured: "configured model",
+  "provider default": "provider default",
+};
+
+/** The host's placeholder for unknown tool calls, never offered to agents as a real tool. */
+const internalToolIds = new Set(["invalid"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+export function modelLabel(model: ModelChoice): string {
+  return `${model.providerID}/${model.modelID}`;
+}
+
+export function chosenModelLabel(model: ChosenModel): string {
+  return `${modelLabel(model)} (${sourceLabels[model.source]})`;
+}
+
+/** The model of the session's latest user message, which the host resolves tools for on the next prompt. */
+export function sessionModel(
+  messages: readonly unknown[],
+): ModelChoice | undefined {
+  for (const message of [...messages].reverse()) {
+    if (!isRecord(message) || message.role !== "user") {
+      continue;
+    }
+    const model = message.model;
+    if (
+      isRecord(model) &&
+      typeof model.providerID === "string" &&
+      typeof model.modelID === "string" &&
+      model.providerID !== "" &&
+      model.modelID !== ""
+    ) {
+      return { providerID: model.providerID, modelID: model.modelID };
+    }
+  }
+  return undefined;
+}
+
+/** Parses the `provider/model` form used by the `model` setting. */
+export function configuredModel(model: unknown): ModelChoice | undefined {
+  if (typeof model !== "string") {
+    return undefined;
+  }
+  const separator = model.indexOf("/");
+  if (separator <= 0 || separator === model.length - 1) {
+    return undefined;
+  }
+  return {
+    providerID: model.slice(0, separator),
+    modelID: model.slice(separator + 1),
+  };
+}
+
+/** The first connected provider's default model, which the host falls back to when none is configured. */
+export function providerDefaultModel(
+  connectedProviderIds: readonly string[],
+  defaults: unknown,
+): ModelChoice | undefined {
+  if (!isRecord(defaults)) {
+    return undefined;
+  }
+  for (const providerID of connectedProviderIds) {
+    const modelID = defaults[providerID];
+    if (typeof modelID === "string" && modelID !== "") {
+      return { providerID, modelID };
+    }
+  }
+  return undefined;
+}
+
+function byId(left: BrowsableTool, right: BrowsableTool): number {
+  return left.id.localeCompare(right.id);
+}
+
+/** Keeps well-formed entries from the host's tool list, sorted by id. */
+export function toolsFromList(response: unknown): BrowsableTool[] | undefined {
+  if (!Array.isArray(response)) {
+    return undefined;
+  }
+  const tools = new Map<string, BrowsableTool>();
+  for (const item of response) {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== "string" ||
+      item.id === "" ||
+      internalToolIds.has(item.id)
+    ) {
+      continue;
+    }
+    tools.set(item.id, {
+      id: item.id,
+      description:
+        typeof item.description === "string" ? item.description : undefined,
+      parameters: item.parameters,
+    });
+  }
+  return [...tools.values()].sort(byId);
+}
+
+/** Tool ids without details, for when the host can't resolve tools for a model. */
+export function toolsFromIds(response: unknown): BrowsableTool[] | undefined {
+  if (!Array.isArray(response)) {
+    return undefined;
+  }
+  const ids = new Set(
+    response.filter(
+      (id): id is string =>
+        typeof id === "string" && id !== "" && !internalToolIds.has(id),
+    ),
+  );
+  return [...ids]
+    .map((id) => ({ id, description: undefined, parameters: undefined }))
+    .sort(byId);
+}

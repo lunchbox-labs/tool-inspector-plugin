@@ -1,4 +1,4 @@
-import type { PermissionAction } from "./agents.ts";
+import type { PermissionAction } from "./access.ts";
 
 /** Notes shown above a tool's agent access, each as one muted line. */
 export interface AccessNotes {
@@ -10,7 +10,7 @@ export interface AccessNotes {
   readonly tool?: Readonly<Record<string, readonly string[]>>;
 }
 
-/** What differs between the hosts Tool Inspector runs in. */
+/** What the shared tool detail needs from a host. */
 export interface Host {
   /** The host's name in messages, such as "OpenCode". */
   readonly name: string;

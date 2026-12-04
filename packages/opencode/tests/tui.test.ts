@@ -1,305 +1,617 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fakeHost } from "../../core/tests/tui-harness.ts";
+import { ScrollBoxRenderable } from "../../core/tests/opentui-double.ts";
+import { toolInspectorRpc } from "../src/rpc.ts";
+import serverPlugin from "../src/server.ts";
+import { callOverRpc } from "./rpc-wire.ts";
+import { type Server, fakeHost } from "./tui-harness.ts";
 import plugin from "../src/tui.ts";
 
 const readTool = {
   id: "read",
   description:
     "Read a file from the local filesystem.\n\nUsage:\n- Use absolute paths.",
-  parameters: {
+  permission: "read",
+  codeMode: false,
+  input: {
     type: "object",
     properties: {
       filePath: { type: "string", description: "The absolute path to read" },
-      limit: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      limit: { type: "integer", minimum: 0 },
     },
     required: ["filePath"],
   },
 };
-const bashTool = {
-  id: "bash",
-  description: "- Executes a bash command.\n- Avoids interactive commands.",
-  parameters: {
+const shellTool = {
+  id: "shell",
+  description: "- Executes a command.\n- Avoids interactive commands.",
+  permission: "shell",
+  codeMode: false,
+  input: {
     type: "object",
     properties: { command: { type: "string" } },
     required: ["command"],
   },
 };
+const searchTool = {
+  id: "github_search",
+  description: "Search issues.",
+  permission: "github_search",
+  codeMode: true,
+  input: { type: "object", properties: { query: { type: "string" } } },
+};
 
-const allowAll = { permission: "*", pattern: "*", action: "allow" };
+const allowAll = { action: "*", resource: "*", effect: "allow" };
 const agents = [
   {
-    name: "build",
+    id: "build",
+    name: "Build",
     mode: "primary",
-    native: true,
-    permission: [
+    hidden: false,
+    permissions: [
       allowAll,
-      { permission: "read", pattern: "*.env", action: "ask" },
+      { action: "read", resource: "*.env", effect: "ask" },
     ],
   },
   {
-    name: "plan",
+    id: "plan",
+    name: "Plan",
     mode: "primary",
-    native: true,
-    permission: [
+    hidden: false,
+    permissions: [
       allowAll,
-      { permission: "bash", pattern: "*", action: "ask" },
-      { permission: "bash", pattern: "git log*", action: "allow" },
+      { action: "shell", resource: "*", effect: "ask" },
+      { action: "shell", resource: "git log*", effect: "allow" },
     ],
   },
   {
-    name: "explore",
+    id: "explore",
+    name: "Explore",
     mode: "subagent",
-    native: true,
-    permission: [
-      { permission: "*", pattern: "*", action: "deny" },
-      { permission: "read", pattern: "*", action: "allow" },
+    hidden: false,
+    permissions: [
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "read", resource: "*", effect: "allow" },
     ],
   },
   {
-    name: "compaction",
+    id: "compaction",
+    name: "Compaction",
     mode: "primary",
-    native: true,
     hidden: true,
-    permission: [{ permission: "*", pattern: "*", action: "deny" }],
+    permissions: [allowAll],
   },
 ];
 
-function client(overrides: Record<string, unknown> = {}) {
-  const calls: Record<string, unknown>[] = [];
+function server(overrides: Server = {}) {
+  const calls: { input: unknown; directory: string | undefined }[] = [];
   return {
     calls,
-    app: {
-      async agents(): Promise<unknown> {
-        return { data: agents };
-      },
+    async tools(input: unknown, request: { location?: { directory: string } }) {
+      calls.push({ input, directory: request.location?.directory });
+      return { tools: [readTool, shellTool, searchTool] };
     },
-    tool: {
-      async list(input: Record<string, unknown>) {
-        calls.push(input);
-        return {
-          data: [
-            readTool,
-            { id: "invalid", description: "Do not use", parameters: {} },
-            bashTool,
-          ],
-        };
-      },
-      async ids() {
-        return { data: ["read", "bash", "invalid", "websearch"] };
-      },
-      ...overrides,
+    async agents(): Promise<unknown> {
+      return { data: agents };
     },
-    config: {
-      async providers() {
-        return {
-          data: { providers: [], default: { anthropic: "claude-sonnet" } },
-        };
-      },
+    ...overrides,
+  };
+}
+
+function start(
+  api: Server = server(),
+  options?: Parameters<typeof fakeHost>[2],
+) {
+  return fakeHost(plugin, api, options);
+}
+
+type Host = Awaited<ReturnType<typeof start>>;
+
+function list(host: Host) {
+  const dialog = host.dialog();
+  assert.equal(dialog?.kind, "select");
+  return dialog;
+}
+
+async function openDetail(host: Host, id: string) {
+  await host.run();
+  await list(host).choose(id);
+  const detail = host.dialog();
+  assert.equal(detail?.kind, "detail");
+  return detail;
+}
+
+/** A read that stays pending until the test settles it. */
+function pending() {
+  const signals: AbortSignal[] = [];
+  const finishes: ((value: unknown) => void)[] = [];
+  const fails: ((error: unknown) => void)[] = [];
+  return {
+    signals,
+    finishes,
+    fails,
+    tools: (_input: unknown, request: { signal?: AbortSignal }) => {
+      if (request.signal !== undefined) {
+        signals.push(request.signal);
+      }
+      return new Promise((resolve, reject) => {
+        finishes.push(resolve);
+        fails.push(reject);
+      });
     },
   };
 }
 
-async function start(sdk: unknown, options?: Parameters<typeof fakeHost>[1]) {
-  const host = fakeHost(sdk, options);
-  await plugin.tui(host.api, undefined, {} as never);
-  return host;
-}
-
-test("/tools lists the tools OpenCode offers the configured model, without the internal placeholder", async () => {
-  const sdk = client();
-  const host = await start(sdk, { config: { model: "openai/gpt-5" } });
+test("/tools is registered for the palette and slash menu, reachable from every input mode", async () => {
+  const host = await start();
+  assert.equal(plugin.id, "tool-inspector");
   assert.deepEqual(
-    host.commands.map(({ name, slashName, title }) => ({
-      name,
-      slashName,
+    host.layers().map((layer) => layer.mode),
+    ["global"],
+  );
+  assert.deepEqual(
+    host.commands().map(({ id, title, group, palette, slash }) => ({
+      id,
       title,
+      group,
+      palette,
+      slash,
     })),
     [
       {
-        name: "tool-inspector.browse",
-        slashName: "tools",
+        id: "tool-inspector.browse",
         title: "Browse tools",
+        group: "Tools",
+        palette: true,
+        slash: { name: "tools" },
       },
     ],
   );
+});
+
+test("/tools lists the tools the server part reports for the current location, sorted by name", async () => {
+  const api = server();
+  const host = await start(api);
   await host.run();
-  assert.deepEqual(sdk.calls, [
-    { directory: "/project", provider: "openai", model: "gpt-5" },
+  assert.deepEqual(api.calls, [{ input: {}, directory: "/project" }]);
+  const dialog = list(host);
+  assert.equal(dialog.size, "large");
+  assert.equal(dialog.options.title, "Tools");
+  assert.equal(dialog.options.placeholder, "Search tools");
+  assert.deepEqual(dialog.options.options, [
+    {
+      title: "github_search",
+      value: "github_search",
+      description: "Search issues.",
+      footer: "1 input",
+    },
+    {
+      title: "read",
+      value: "read",
+      description: "Read a file from the local filesystem.",
+      footer: "2 inputs",
+    },
+    {
+      title: "shell",
+      value: "shell",
+      description: "Executes a command.",
+      footer: "1 input",
+    },
   ]);
-  const dialog = host.dialog();
-  assert.equal(dialog?.kind, "select");
-  assert.equal(dialog.props.title, "Tools for openai/gpt-5 (configured model)");
-  assert.deepEqual(
-    dialog.props.options.map(({ title, description, footer }) => ({
-      title,
-      description,
-      footer,
-    })),
-    [
-      {
-        title: "bash",
-        description: "Executes a bash command.",
-        footer: "1 input",
-      },
-      {
-        title: "read",
-        description: "Read a file from the local filesystem.",
-        footer: "2 inputs",
-      },
-    ],
-  );
   assert.deepEqual(host.toasts, []);
 });
 
-test("the session's latest model wins over the configured one", async () => {
-  const sdk = client();
-  const host = await start(sdk, {
-    config: { model: "openai/gpt-5" },
-    route: { name: "session", params: { sessionID: "ses_1" } },
-    messages: {
-      ses_1: [
-        { role: "user", model: { providerID: "openai", modelID: "gpt-5" } },
-        {
-          role: "user",
-          model: { providerID: "anthropic", modelID: "claude-opus" },
-        },
-        { role: "assistant", providerID: "openai", modelID: "gpt-5" },
-      ],
-    },
-  });
+test("without a location of its own the TUI reads the host's default location", async () => {
+  const api = server();
+  const host = await start(api, { location: undefined });
   await host.run();
-  assert.deepEqual(sdk.calls, [
-    { directory: "/project", provider: "anthropic", model: "claude-opus" },
-  ]);
+  assert.deepEqual(api.calls, [{ input: {}, directory: "/project" }]);
+  list(host);
 });
 
-test("without a configured model the first connected provider's default is used", async () => {
-  const sdk = client();
-  const host = await start(sdk, { providers: [{ id: "anthropic" }] });
-  await host.run();
-  assert.deepEqual(sdk.calls, [
-    { directory: "/project", provider: "anthropic", model: "claude-sonnet" },
-  ]);
-});
-
-test("choosing a tool shows its description and input, and Escape returns to it in the list", async () => {
-  const host = await start(client(), { config: { model: "openai/gpt-5" } });
-  await host.run();
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  list.props.onSelect?.(list.props.options[1]);
-  await host.settle();
-  const detail = host.dialog();
-  assert.equal(detail?.kind, "detail");
+test("choosing a tool shows its input, agents and description, and Escape returns to it in the list", async () => {
+  const host = await start();
+  const detail = await openDetail(host, "read");
+  assert.equal(detail.size, "xlarge");
   assert.equal(detail.title, "read");
   assert.equal(
     detail.text,
     [
-      "As offered to openai/gpt-5 (configured model)",
       "Input",
       "filePath  string, required\n  The absolute path to read\nlimit  integer, ≥ 0",
       "Agents",
-      ["build  Allow", "  *.env: Ask", "plan  Allow", "explore  Allow"].join(
-        "\n",
-      ),
+      [
+        "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.",
+        "A path outside the project is checked as external_directory first.",
+        "build  Allow",
+        "  *.env: Ask",
+        "plan  Allow",
+        "explore  Allow",
+      ].join("\n"),
       "Description",
       "Read a file from the local filesystem.\n\nUsage:\n- Use absolute paths.",
       "↑/↓ scroll · pgup/pgdn page · home/end · esc back",
     ].join("\n"),
   );
   await host.escape();
-  const restored = host.dialog();
-  assert.equal(restored?.kind, "select");
-  assert.equal(restored.props.current, "read");
+  const restored = list(host);
+  assert.equal(restored.options.current, "read");
   await host.escape();
   assert.equal(host.dialog(), undefined);
+  assert.deepEqual(host.toasts, []);
 });
 
-test("when tool details are unavailable the list falls back to names with a warning", async () => {
-  const host = await start(
-    client({
-      async list() {
-        return { error: { name: "BadRequest" } };
+test("a tool that runs in Code Mode says how agents reach it, naming the agents denied execute", async () => {
+  const none = await start(
+    server({ agents: async () => ({ data: agents.slice(0, 2) }) }),
+  );
+  const nobody =
+    /^Agents with Code Mode call this through execute\. No agent here gets it as a direct tool\.\nInput\n/;
+  assert.match((await openDetail(none, "github_search")).text, nobody);
+  // The fixture's explore agent, like OpenCode's own, denies everything it doesn't name. It is
+  // denied execute and this tool alike, so it gets the tool neither way and isn't named.
+  const stock = await openDetail(await start(), "github_search");
+  assert.match(stock.text, nobody);
+  assert.match(stock.text, /\nexplore {2}Deny\n/);
+  // A deny-by-default agent that is allowed this tool does get it directly.
+  const scoped = await start(
+    server({
+      agents: async () => ({
+        data: [
+          agents[0],
+          {
+            id: "search",
+            mode: "subagent",
+            permissions: [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "github_search", resource: "*", effect: "allow" },
+            ],
+          },
+        ],
+      }),
+    }),
+  );
+  assert.match(
+    (await openDetail(scoped, "github_search")).text,
+    /^Agents with Code Mode call this through execute\. search is denied execute and gets it as a direct tool\.\nInput\n/,
+  );
+
+  const denied = (id: string) => ({
+    id,
+    mode: "primary",
+    permissions: [
+      allowAll,
+      { action: "execute", resource: "*", effect: "deny" },
+    ],
+  });
+  const one = await start(
+    server({ agents: async () => ({ data: [agents[0], denied("review")] }) }),
+  );
+  assert.match(
+    (await openDetail(one, "github_search")).text,
+    /^Agents with Code Mode call this through execute\. review is denied execute and gets it as a direct tool\.\nInput\n/,
+  );
+  const several = await start(
+    server({
+      agents: async () => ({
+        data: [denied("review"), denied("docs"), denied("triage")],
+      }),
+    }),
+  );
+  assert.match(
+    (await openDetail(several, "github_search")).text,
+    /^Agents with Code Mode call this through execute\. review, docs and triage are denied execute and get it as a direct tool\.\nInput\n/,
+  );
+
+  // Without readable rules the note can't name anyone.
+  for (const unknown of [
+    server({
+      agents: async () => ({ data: [{ id: "odd", mode: "primary" }] }),
+    }),
+    server({
+      async agents() {
+        throw new Error("offline");
       },
     }),
-    { config: { model: "openai/gpt-5" } },
+  ]) {
+    const host = await start(unknown);
+    assert.match(
+      (await openDetail(host, "github_search")).text,
+      /^Agents with Code Mode call this through execute\. Agents denied execute get it as a direct tool\.\nInput\n/,
+    );
+  }
+  // A tool that never runs in Code Mode has no note.
+  assert.match((await openDetail(await start(), "read")).text, /^Input\n/);
+});
+
+test("a tool only some models get says so under its name, with or without agents", async () => {
+  const editTools = ["edit", "write", "patch", "websearch"].map((id) => ({
+    id,
+    description: `The ${id} tool.`,
+    permission: id === "websearch" ? id : "edit",
+    codeMode: false,
+    input: { type: "object" },
+  }));
+  const editing =
+    "OpenCode offers GPT-5 and later GPT models patch, and every other model edit and write.";
+  for (const api of [
+    server({ tools: async () => ({ tools: editTools }) }),
+    server({
+      tools: async () => ({ tools: editTools }),
+      async agents() {
+        throw new Error("offline");
+      },
+    }),
+  ]) {
+    for (const id of ["edit", "write", "patch"]) {
+      const detail = await openDetail(await start(api), id);
+      assert.ok(detail.text.startsWith(`${editing}\nInput\n`), id);
+    }
+    const search = await openDetail(await start(api), "websearch");
+    assert.ok(
+      search.text.startsWith(
+        "Offered only when a web search provider is set up.\nInput\n",
+      ),
+    );
+  }
+});
+
+test("a tool that Code Mode presents differently shows that input and description too", async () => {
+  const host = await start(
+    server({
+      async tools() {
+        return {
+          tools: [
+            {
+              ...searchTool,
+              codeModeInput: {
+                type: "object",
+                properties: { text: { type: "string" } },
+                required: ["text"],
+              },
+              codeModeDescription: "Search issues from code.",
+            },
+            {
+              ...shellTool,
+              codeMode: true,
+              codeModeInputError: "its schema isn't JSON",
+            },
+          ],
+        };
+      },
+    }),
+  );
+  const search = await openDetail(host, "github_search");
+  assert.ok(
+    search.text.includes(
+      [
+        "Description",
+        "Search issues.",
+        "Input in Code Mode",
+        "text  string, required",
+        "Description in Code Mode",
+        "Search issues from code.",
+      ].join("\n"),
+    ),
+    search.text,
+  );
+  await host.escape();
+  await list(host).choose("shell");
+  const shell = host.dialog();
+  assert.equal(shell?.kind, "detail");
+  assert.ok(
+    shell.text.includes(
+      "Input in Code Mode\nTool Inspector couldn't read this input: its schema isn't JSON. OpenCode still describes it to the model.\n",
+    ),
+    shell.text,
+  );
+  assert.doesNotMatch(shell.text, /Description in Code Mode/);
+});
+
+test("an input the server part couldn't convert says so as the plugin's limit, in place of its fields", async () => {
+  const host = await start(
+    server({
+      async tools() {
+        return {
+          tools: [
+            {
+              id: "custom",
+              description: "A plugin tool.",
+              permission: "custom",
+              codeMode: false,
+              inputError:
+                "it is a Zod schema that can't convert itself, and Zod's converter isn't available to this plugin",
+            },
+          ],
+        };
+      },
+    }),
   );
   await host.run();
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  assert.equal(list.props.title, "Tools");
-  assert.deepEqual(
-    list.props.options.map((option) => option.title),
-    ["bash", "read", "websearch"],
-  );
-  assert.deepEqual(
-    host.toasts.map((toast) => toast.variant),
-    ["warning"],
-  );
-  assert.match(host.toasts[0].message, /openai\/gpt-5.*names only/);
-  list.props.onSelect?.(list.props.options[0]);
-  await host.settle();
+  assert.equal(list(host).options.options[0].footer, undefined);
+  await list(host).choose("custom");
   const detail = host.dialog();
   assert.equal(detail?.kind, "detail");
-  assert.match(detail.text, /OpenCode reported only this tool's name/);
+  assert.ok(
+    detail.text.startsWith(
+      "Input\nTool Inspector couldn't read this input: it is a Zod schema that can't convert itself, and Zod's converter isn't available to this plugin. OpenCode still describes it to the model.\n",
+    ),
+    detail.text,
+  );
 });
 
-test("with no model at all the registered tool names are listed", async () => {
-  const sdk = client();
-  const host = await start(sdk);
-  await host.run();
-  assert.deepEqual(sdk.calls, []);
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  assert.equal(list.props.options.length, 3);
-  assert.match(host.toasts[0]?.message ?? "", /No model is selected/);
-});
-
-test("a failed read closes the loading dialog with a toast instead of throwing", async () => {
-  const host = await start(
-    client({
-      async list() {
-        throw new Error("connection refused");
+test("when the server part doesn't answer, the loading dialog closes with a toast that says what to try", async () => {
+  // The host answers the same for a plugin that isn't loaded and for a location that is reloading.
+  for (const type of ["rpc.unavailable", "rpc.method_not_found"]) {
+    const host = await start({
+      async tools() {
+        // The client rejects with the host's plain error object.
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- see above.
+        throw { type, message: "RPC is unavailable: tool-inspector" };
       },
-      async ids() {
-        throw new Error("connection refused");
+    });
+    await host.run();
+    assert.equal(host.dialog(), undefined);
+    assert.deepEqual(host.toasts, [
+      {
+        variant: "warning",
+        title: "Tool Inspector",
+        message:
+          "Could not read tools from OpenCode: Tool Inspector's server part didn't answer. If the package is in cli.json, move it to \"plugins\" in opencode.jsonc; otherwise run /tools again.",
+        duration: 10_000,
+      },
+    ]);
+  }
+});
+
+test("a failed read closes the loading dialog with a reason instead of throwing", async () => {
+  const failures: [unknown, string][] = [
+    [new Error("connection refused"), "connection refused"],
+    // The server part's declared error carries its own reason.
+    [
+      { type: "failed", message: "registry closed", data: {} },
+      "registry closed",
+    ],
+    // The host logs an undeclared failure's reason and sends a generic message.
+    [
+      { type: "rpc.internal", message: "RPC call failed" },
+      "Tool Inspector's server part failed. Search OpenCode's log for rpc=tool-inspector to see why.",
+    ],
+    // An answer the host won't pass on is logged nowhere, so its message is the reason.
+    [
+      { type: "rpc.invalid_output", message: "Expected string at tools[0].id" },
+      "OpenCode didn't accept the tool list from Tool Inspector's server part: Expected string at tools[0].id",
+    ],
+  ];
+  for (const [failure, reason] of failures) {
+    const host = await start(
+      server({
+        async tools() {
+          throw failure;
+        },
+      }),
+    );
+    await host.run();
+    assert.equal(host.dialog(), undefined);
+    assert.deepEqual(
+      host.toasts.map((toast) => [toast.variant, toast.message]),
+      [["warning", `Could not read tools from OpenCode: ${reason}`]],
+    );
+  }
+});
+
+/** The real server part behind the host's RPC, over a registry the test supplies. */
+async function serverPart(registry: () => Promise<unknown[]>): Promise<Server> {
+  let tools: Parameters<typeof callOverRpc>[1] | undefined;
+  await serverPlugin.setup({
+    tool: { list: registry },
+    rpc: {
+      async register(_contract: unknown, handlers: { tools: typeof tools }) {
+        tools = handlers.tools;
+        return { dispose() {} };
+      },
+    },
+  } as never);
+  return server({
+    async tools(input: unknown) {
+      assert.ok(tools !== undefined);
+      return callOverRpc(toolInspectorRpc.methods.tools, tools, input);
+    },
+  });
+}
+
+test("the server part's own failure reaches the user with its reason, and its tools with their details", async () => {
+  const failing = await start(
+    await serverPart(async () => {
+      throw new Error("registry closed");
+    }),
+  );
+  await failing.run();
+  assert.deepEqual(
+    failing.toasts.map((toast) => toast.message),
+    ["Could not read tools from OpenCode: registry closed"],
+  );
+
+  const host = await start(
+    await serverPart(async () => [
+      {
+        id: "write",
+        description: "Writes a file.",
+        input: { type: "object", properties: { path: { type: "string" } } },
+        // A JavaScript plugin's wrongly typed option must not fail the whole list.
+        options: { permission: 5, codemode: false },
+      },
+    ]),
+  );
+  const detail = await openDetail(host, "write");
+  assert.ok(detail.text.includes("Input\npath  string\n"), detail.text);
+  assert.doesNotMatch(detail.text, /Checked as/);
+});
+
+test("an answer that isn't a tool list is reported, and an empty one says there are no tools", async () => {
+  const unreadable = await start(
+    server({
+      async tools() {
+        return { tools: "none" };
       },
     }),
-    { config: { model: "openai/gpt-5" } },
   );
-  await host.run();
-  assert.equal(host.dialog(), undefined);
-  assert.deepEqual(host.toasts, [
-    {
-      variant: "warning",
-      title: "Tool Inspector",
-      message: "Could not read tools from OpenCode: connection refused",
-      duration: 10_000,
-    },
-  ]);
+  await unreadable.run();
+  assert.equal(unreadable.dialog(), undefined);
+  assert.deepEqual(
+    unreadable.toasts.map((toast) => [toast.variant, toast.message]),
+    [
+      [
+        "warning",
+        "Could not read tools from OpenCode: OpenCode did not return a readable tool list.",
+      ],
+    ],
+  );
+  const empty = await start(
+    server({
+      async tools() {
+        return { tools: [] };
+      },
+    }),
+  );
+  await empty.run();
+  assert.equal(empty.dialog(), undefined);
+  assert.deepEqual(
+    empty.toasts.map((toast) => [toast.variant, toast.message, toast.duration]),
+    [["info", "OpenCode reported no tools.", 5_000]],
+  );
 });
 
 test("closing the loading dialog aborts the read and discards a late tool list", async () => {
-  let finish: (value: unknown) => void = () => {};
-  let signal: AbortSignal | undefined;
-  const host = await start(
-    client({
-      list: (_input: unknown, options: { signal: AbortSignal }) => {
-        signal = options.signal;
-        return new Promise((resolve) => {
-          finish = resolve;
-        });
-      },
-    }),
-    { config: { model: "openai/gpt-5" } },
-  );
+  for (const close of ["escape", "confirm"] as const) {
+    const read = pending();
+    const host = await start(server({ tools: read.tools }));
+    const running = host.run();
+    await host.settle();
+    const loading = host.dialog();
+    assert.equal(loading?.kind, "alert");
+    assert.equal(loading.title, "Loading tools");
+    assert.equal(
+      loading.message,
+      "Reading the tools OpenCode has registered. Enter or Esc cancels.",
+    );
+    await (close === "escape" ? host.escape() : loading.confirm());
+    assert.equal(read.signals[0].aborted, true);
+    read.finishes[0]({ tools: [readTool] });
+    await running;
+    await host.settle();
+    assert.equal(host.dialog(), undefined);
+    assert.deepEqual(host.toasts, []);
+  }
+});
+
+test("a read that fails after its loading dialog was closed stays silent", async () => {
+  const read = pending();
+  const host = await start(server({ tools: read.tools }));
   const running = host.run();
   await host.settle();
-  assert.equal(host.dialog()?.kind, "alert");
   await host.escape();
-  assert.equal(signal?.aborted, true);
-  finish({ data: [readTool] });
+  read.fails[0](new Error("aborted"));
   await running;
   await host.settle();
   assert.equal(host.dialog(), undefined);
@@ -307,303 +619,404 @@ test("closing the loading dialog aborts the read and discards a late tool list",
 });
 
 test("running /tools again aborts the first read and shows only the second list", async () => {
-  const signals: AbortSignal[] = [];
-  const finishes: ((value: unknown) => void)[] = [];
-  const host = await start(
-    client({
-      list: (_input: unknown, options: { signal: AbortSignal }) => {
-        signals.push(options.signal);
-        return new Promise((resolve) => {
-          finishes.push(resolve);
-        });
-      },
-    }),
-    { config: { model: "openai/gpt-5" } },
-  );
+  const read = pending();
+  const host = await start(server({ tools: read.tools }));
   const first = host.run();
   await host.settle();
   const second = host.run();
   await host.settle();
-  assert.equal(signals.length, 2);
-  assert.equal(signals[0].aborted, true);
-  assert.equal(signals[1].aborted, false);
-  finishes[1]({ data: [bashTool] });
-  finishes[0]({ data: [readTool] });
+  assert.equal(read.signals.length, 2);
+  assert.equal(read.signals[0].aborted, true);
+  assert.equal(read.signals[1].aborted, false);
+  read.finishes[1]({ tools: [shellTool] });
+  read.finishes[0]({ tools: [readTool] });
   await Promise.all([first, second]);
   await host.settle();
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
   assert.deepEqual(
-    list.props.options.map((option) => option.title),
-    ["bash"],
+    list(host).options.options.map((option) => option.title),
+    ["shell"],
   );
 });
 
-test("leaving the session while tools load closes the loading dialog", async () => {
-  let finish: (value: unknown) => void = () => {};
-  const host = await start(
-    client({
-      list: () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    }),
-    { config: { model: "openai/gpt-5" } },
-  );
-  const running = host.run();
-  await host.settle();
-  assert.equal(host.dialog()?.kind, "alert");
-  host.route.name = "session";
-  host.route.params = { sessionID: "ses_2" };
-  finish({ data: [readTool] });
-  await running;
-  await host.settle();
-  assert.equal(host.dialog(), undefined);
-});
-
-test("choosing a tool after leaving the session closes the list with a hint", async () => {
-  const host = await start(client(), { config: { model: "openai/gpt-5" } });
+test("running /tools over an open list or tool starts again from a fresh read", async () => {
+  const api = server();
+  const host = await start(api);
   await host.run();
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  host.route.name = "session";
-  host.route.params = { sessionID: "ses_2" };
-  list.props.onSelect?.(list.props.options[0]);
-  await host.settle();
-  assert.equal(host.dialog(), undefined);
-  assert.match(host.toasts.at(-1)?.message ?? "", /run \/tools again/);
-});
-
-test("a configured model whose provider isn't connected gives way to the provider default", async () => {
-  const sdk = client();
-  const host = await start(sdk, {
-    config: { model: "openai/gpt-5" },
-    providers: [{ id: "anthropic" }],
-  });
   await host.run();
-  assert.deepEqual(sdk.calls, [
-    { directory: "/project", provider: "anthropic", model: "claude-sonnet" },
-  ]);
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  assert.equal(
-    list.props.title,
-    "Tools for anthropic/claude-sonnet (provider default)",
-  );
-});
-
-test("the names-only warning keeps OpenCode's reason", async () => {
-  const host = await start(
-    client({
-      async list() {
-        return { error: { data: { message: "Model not found: gpt-9" } } };
-      },
-    }),
-    { config: { model: "openai/gpt-9" } },
-  );
+  assert.equal(api.calls.length, 2);
+  await list(host).choose("read");
+  assert.equal(host.dialog()?.kind, "detail");
   await host.run();
-  assert.match(host.toasts[0]?.message ?? "", /Model not found: gpt-9/);
-});
-
-test("a failure working out the model is reported rather than called no model", async () => {
-  const sdk = client();
-  sdk.config.providers = async () => {
-    throw new Error("server unavailable");
-  };
-  const host = await start(sdk);
-  await host.run();
-  assert.equal(host.dialog()?.kind, "select");
-  assert.match(
-    host.toasts[0]?.message ?? "",
-    /Could not work out the current model \(server unavailable\)/,
-  );
-});
-
-test("connected MCP servers get a note that their tools aren't listed", async () => {
-  const host = await start(client(), {
-    config: { model: "openai/gpt-5" },
-    mcp: [
-      { name: "github", status: "connected" },
-      { name: "broken", status: "failed" },
-    ],
-  });
-  await host.run();
-  assert.equal(host.dialog()?.kind, "select");
-  assert.deepEqual(
-    host.toasts.map((toast) => [toast.variant, toast.message]),
-    [
-      [
-        "info",
-        "Tools from MCP servers (github) aren't listed, because OpenCode only adds them when it runs a prompt.",
-      ],
-    ],
-  );
-});
-
-test("navigating to another session while a tool is open doesn't reopen the list", async () => {
-  const host = await start(client(), { config: { model: "openai/gpt-5" } });
-  await host.run();
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  list.props.onSelect?.(list.props.options[0]);
-  await host.settle();
-  host.route.name = "session";
-  host.route.params = { sessionID: "ses_2" };
+  assert.equal(api.calls.length, 3);
+  list(host);
   await host.escape();
   assert.equal(host.dialog(), undefined);
 });
 
-test("reloading the project closes an open browser", async () => {
-  const host = await start(client(), { config: { model: "openai/gpt-5" } });
+test("leaving the session or the project while tools load closes the loading dialog", async () => {
+  const leave: ((host: Host) => void)[] = [
+    (host) => {
+      host.route.current = { type: "session", sessionID: "ses_2" };
+    },
+    (host) => {
+      host.location.current = { directory: "/other" };
+    },
+  ];
+  for (const move of leave) {
+    const read = pending();
+    const host = await start(server({ tools: read.tools }));
+    const running = host.run();
+    await host.settle();
+    assert.equal(host.dialog()?.kind, "alert");
+    move(host);
+    read.finishes[0]({ tools: [readTool] });
+    await running;
+    await host.settle();
+    assert.equal(host.dialog(), undefined);
+    assert.deepEqual(host.toasts, []);
+  }
+});
+
+test("choosing a tool after leaving the session closes the list with a hint", async () => {
+  const host = await start();
   await host.run();
-  assert.equal(host.dialog()?.kind, "select");
-  host.emit("server.instance.disposed", {
-    properties: { directory: "/other" },
-  });
-  assert.equal(host.dialog()?.kind, "select");
-  host.emit("server.instance.disposed", {
-    properties: { directory: "/project" },
-  });
+  const dialog = list(host);
+  host.route.current = { type: "session", sessionID: "ses_2" };
+  await dialog.choose("read");
+  assert.equal(host.dialog(), undefined);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["info", "The session changed, so run /tools again."]],
+  );
+});
+
+test("navigating to another session while a tool is open doesn't reopen the list", async () => {
+  const host = await start();
+  await openDetail(host, "read");
+  host.route.current = { type: "session", sessionID: "ses_2" };
+  await host.escape();
   assert.equal(host.dialog(), undefined);
 });
 
-async function openDetail(host: Awaited<ReturnType<typeof start>>, id: string) {
-  await host.run();
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  const option = list.props.options.find((item) => item.value === id);
-  if (option === undefined) {
-    throw new Error(`${id} isn't listed`);
-  }
-  list.props.onSelect?.(option);
+test("another dialog that replaces an open tool or list is left alone", async () => {
+  const host = await start();
+  await openDetail(host, "read");
+  host.interrupt();
   await host.settle();
-  const detail = host.dialog();
-  assert.equal(detail?.kind, "detail");
-  return detail.text;
-}
+  assert.deepEqual(host.dialog(), {
+    kind: "alert",
+    title: "Another plugin",
+    size: "medium",
+  });
+  await host.escape();
+  assert.equal(host.dialog(), undefined);
+  await host.run();
+  list(host);
+  host.interrupt();
+  await host.settle();
+  assert.equal(host.dialog()?.kind, "alert");
+});
 
-test("a tool's detail lists each agent's access, with the patterns that differ", async () => {
-  const host = await start(client(), { config: { model: "openai/gpt-5" } });
-  const text = await openDetail(host, "bash");
-  assert.match(
-    text,
-    /Agents\nbuild {2}Allow\nplan {2}Ask\n {2}git log\*: Allow\nexplore {2}Deny\n/,
+test("a host that doesn't report its input mode still returns from a tool to the list", async () => {
+  const host = await start(server(), { mode: false });
+  await openDetail(host, "read");
+  await host.escape();
+  assert.equal(list(host).options.current, "read");
+});
+
+test("an open tool pages with keys bound only while it is shown", async () => {
+  const host = await start();
+  const detail = await openDetail(host, "read");
+  const scroll = detail.element
+    .getChildren()
+    .find((child) => child instanceof ScrollBoxRenderable);
+  assert.ok(scroll !== undefined);
+  assert.deepEqual(
+    host.layers().map((layer) => layer.mode),
+    ["global", "modal"],
   );
-  assert.doesNotMatch(text, /compaction/);
+  for (const key of ["up", "down", "pageup", "pagedown", "home", "end"]) {
+    assert.equal(host.press(key), true);
+  }
+  assert.deepEqual(scroll.scrolls, [
+    [-1],
+    [1],
+    [-0.5, "viewport"],
+    [0.5, "viewport"],
+    [-1, "content"],
+    [1, "content"],
+  ]);
+  await host.escape();
+  assert.equal(detail.element.isDestroyed, true);
+  assert.deepEqual(
+    host.layers().map((layer) => layer.mode),
+    ["global"],
+  );
+  assert.equal(host.press("pageup"), false);
+});
+
+test("a location that shuts down closes its open browser and says to run /tools again", async () => {
+  const host = await start();
+  await host.run();
+  list(host);
+  host.emit("location.shutdown", { location: { directory: "/other" } });
+  host.emit("location.shutdown", {});
+  list(host);
+  assert.equal(host.toasts.length, 0);
+  host.emit("location.shutdown", { location: { directory: "/project" } });
+  assert.equal(host.dialog(), undefined);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["info", "OpenCode unloaded this project, so run /tools again."]],
+  );
+  // With the browser closed there is nothing to say, and another plugin's dialog stays.
+  host.interrupt();
+  host.emit("location.shutdown", { location: { directory: "/project" } });
+  assert.equal(host.dialog()?.kind, "alert");
+  assert.equal(host.toasts.length, 1);
+});
+
+test("a loading dialog the host refuses to show reads nothing and leaves later dialogs alone", async () => {
+  const api = server();
+  const host = await start(api);
+  const dialogs = host.context.ui.dialog;
+  const alert = dialogs.alert.bind(dialogs);
+  dialogs.alert = () => {
+    throw new Error("dialogs are unavailable");
+  };
+  await host.run();
+  assert.equal(host.dialog(), undefined);
+  assert.equal(api.calls.length, 0);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["warning", "Could not open tools: dialogs are unavailable"]],
+  );
+  // The browser isn't open, so a shutdown must not clear someone else's dialog.
+  host.interrupt();
+  host.emit("location.shutdown", { location: { directory: "/project" } });
+  assert.equal(host.dialog()?.kind, "alert");
+  assert.equal(host.toasts.length, 1);
+  await host.escape();
+  dialogs.alert = alert;
+  await host.run();
+  list(host);
+});
+
+test("deactivating the plugin closes its browser and stops watching the host", async () => {
+  const read = pending();
+  const host = await start(server({ tools: read.tools }));
+  assert.equal(host.listeners("location.shutdown"), 1);
+  const running = host.run();
+  await host.settle();
+  assert.equal(host.dialog()?.kind, "alert");
+  await host.dispose();
+  assert.equal(host.dialog(), undefined);
+  assert.equal(read.signals[0].aborted, true);
+  assert.equal(host.listeners("location.shutdown"), 0);
+  assert.deepEqual(host.commands(), []);
+  read.finishes[0]({ tools: [readTool] });
+  await running;
+  await host.settle();
+  assert.equal(host.dialog(), undefined);
   assert.deepEqual(host.toasts, []);
 });
 
-test("the session's own permission rules apply, from its top-level session", async () => {
-  const host = await start(client(), {
-    config: { model: "openai/gpt-5" },
-    route: { name: "session", params: { sessionID: "ses_child" } },
+test("deactivating the plugin leaves another plugin's dialog open", async () => {
+  const host = await start();
+  host.interrupt();
+  await host.dispose();
+  assert.equal(host.dialog()?.kind, "alert");
+});
+
+test("a tool's detail lists each agent's access, with the patterns that differ", async () => {
+  const host = await start();
+  const detail = await openDetail(host, "shell");
+  assert.match(
+    detail.text,
+    /Agents\nConfigured rules only\..*\nA path outside the project is checked as external_directory first\.\nbuild {2}Allow\nplan {2}Ask\n {2}git log\*: Allow\nexplore {2}Deny\n/,
+  );
+  assert.doesNotMatch(detail.text, /compaction/);
+  assert.deepEqual(host.toasts, []);
+});
+
+test("the current session's own permission rules apply after each agent's", async () => {
+  const host = await start(server(), {
+    route: { type: "session", sessionID: "ses_child" },
     sessions: {
-      ses_child: { id: "ses_child", parentID: "ses_root", permission: [] },
-      ses_root: {
-        id: "ses_root",
-        permission: [{ permission: "bash", pattern: "*", action: "deny" }],
+      ses_child: {
+        id: "ses_child",
+        parentID: "ses_root",
+        permissions: [{ action: "shell", resource: "*", effect: "deny" }],
+      },
+      ses_root: { id: "ses_root", permissions: [] },
+    },
+  });
+  const detail = await openDetail(host, "shell");
+  assert.match(detail.text, /build {2}Deny/);
+  assert.match(detail.text, /plan {2}Deny/);
+});
+
+test("a session whose rules can't be read shows every agent's access as unknown instead of guessing", async () => {
+  // A session the TUI's store doesn't hold is fetched once, and one the host doesn't have
+  // either leaves the rules unknown.
+  const missing = await start(server(), {
+    route: { type: "session", sessionID: "ses_gone" },
+  });
+  assert.match((await openDetail(missing, "shell")).text, /build {2}Unknown/);
+  assert.deepEqual(missing.synced, ["ses_gone"]);
+  const unloaded = await start(server(), {
+    route: { type: "session", sessionID: "ses_late" },
+    unloadedSessions: {
+      ses_late: {
+        id: "ses_late",
+        permissions: [{ action: "shell", resource: "*", effect: "deny" }],
       },
     },
   });
-  const text = await openDetail(host, "bash");
-  assert.match(text, /build {2}Deny/);
-  assert.match(text, /plan {2}Deny/);
+  assert.match((await openDetail(unloaded, "shell")).text, /build {2}Deny/);
+  assert.deepEqual(unloaded.synced, ["ses_late"]);
+  const unreadable = await start(server(), {
+    route: { type: "session", sessionID: "ses_1" },
+    sessions: { ses_1: { id: "ses_1", permissions: "all" } },
+  });
+  assert.match(
+    (await openDetail(unreadable, "shell")).text,
+    /build {2}Unknown/,
+  );
+  const throwing = await start(server(), {
+    route: { type: "session", sessionID: "ses_1" },
+  });
+  throwing.context.data.session.get = () => {
+    throw new Error("store closed");
+  };
+  assert.match((await openDetail(throwing, "shell")).text, /build {2}Unknown/);
+  // A session without rules of its own, and no session at all, leave the agents' rules as they are.
+  const plain = await start(server(), {
+    route: { type: "session", sessionID: "ses_1" },
+    sessions: { ses_1: { id: "ses_1" } },
+  });
+  assert.match((await openDetail(plain, "shell")).text, /build {2}Allow/);
+  assert.match(
+    (await openDetail(await start(), "shell")).text,
+    /build {2}Allow/,
+  );
 });
 
 test("when agents can't be read the detail opens without them and one toast says why", async () => {
-  const sdk = client();
-  sdk.app.agents = async () => {
-    throw new Error("connection refused");
-  };
-  const host = await start(sdk, { config: { model: "openai/gpt-5" } });
-  const text = await openDetail(host, "read");
-  assert.doesNotMatch(text, /Agents/);
-  assert.match(text, /^Input\n/m);
-  assert.deepEqual(
-    host.toasts.map((toast) => [toast.variant, toast.message]),
+  const failures: [() => Promise<unknown>, string][] = [
     [
-      [
-        "warning",
-        "Could not read OpenCode's agents (connection refused), so tool details don't show which agents can use each tool.",
-      ],
-    ],
-  );
-});
-
-test("a host without the agents route still opens tool details", async () => {
-  const sdk: Record<string, unknown> = client();
-  delete sdk.app;
-  const host = await start(sdk, { config: { model: "openai/gpt-5" } });
-  const text = await openDetail(host, "read");
-  assert.doesNotMatch(text, /Agents/);
-  assert.match(host.toasts[0]?.message ?? "", /doesn't list agents/);
-});
-
-test("agents are still listed when the tool list has names only", async () => {
-  const host = await start(
-    client({
-      async list() {
-        return { error: { name: "BadRequest" } };
+      async () => {
+        throw new Error("connection refused");
       },
-    }),
-    { config: { model: "openai/gpt-5" } },
-  );
-  const text = await openDetail(host, "websearch");
-  assert.match(text, /Agents\nbuild {2}Allow/);
-});
-
-test("agent summaries omit secondary mode access while preserving resolved restrictions", async () => {
-  const sdk = client();
-  sdk.app.agents = async () => ({
-    data: [
-      { name: "review", mode: "all", permission: [allowAll] },
-      { name: "docs", mode: "subagent", permission: [allowAll] },
+      "connection refused",
     ],
-  });
-  const host = await start(sdk, {
-    config: {
-      model: "openai/gpt-5",
-      experimental: { primary_tools: ["bash"] },
-    },
-  });
-  const text = await openDetail(host, "bash");
-  assert.match(text, /review {2}Allow\ndocs {2}Deny/);
-  assert.doesNotMatch(text, /primary|subagent/);
-});
-
-test("an agents response that isn't a list or is an error leaves agents out with a toast", async () => {
-  for (const response of [
-    { data: { agents: [] } },
-    { error: { name: "NotFound" } },
-  ]) {
-    const sdk = client();
-    sdk.app.agents = async () => response;
-    const host = await start(sdk, { config: { model: "openai/gpt-5" } });
-    const text = await openDetail(host, "read");
-    assert.doesNotMatch(text, /Agents/);
-    assert.match(
-      host.toasts[0]?.message ?? "",
-      /Could not read OpenCode's agents/,
+    [
+      async () => ({ data: { agents: [] } }),
+      "the response wasn't an agent list",
+    ],
+  ];
+  for (const [read, reason] of failures) {
+    const host = await start(server({ agents: read }));
+    const detail = await openDetail(host, "read");
+    assert.doesNotMatch(detail.text, /Agents/);
+    assert.match(detail.text, /^Input\n/);
+    assert.deepEqual(
+      host.toasts.map((toast) => [toast.variant, toast.message]),
+      [
+        [
+          "warning",
+          `Could not read OpenCode's agents (${reason}), so tool details don't show which agents can use each tool.`,
+        ],
+      ],
     );
   }
 });
 
-test("a child session whose parent isn't loaded uses its own copied rules, and parent cycles end", async () => {
-  const deny = [{ permission: "bash", pattern: "*", action: "deny" }];
-  const cases: Record<string, Record<string, unknown>>[] = [
-    { ses_child: { id: "ses_child", parentID: "ses_gone", permission: deny } },
-    {
-      ses_child: { id: "ses_child", parentID: "ses_loop", permission: deny },
-      ses_loop: { id: "ses_loop", parentID: "ses_child", permission: deny },
+test("a tool whose view crashes while the host renders it returns to the list", async () => {
+  const host = await start();
+  await host.run();
+  // The view registers its keys while the host renders it.
+  host.context.keymap.layer = () => {
+    throw new Error("no keymap");
+  };
+  await list(host).choose("read");
+  // The host reports the crash itself and clears the dialog, which the browser takes as closed.
+  assert.equal(host.crashes.length, 1);
+  assert.deepEqual(host.toasts, []);
+  assert.equal(list(host).options.current, "read");
+  await host.escape();
+  assert.equal(host.dialog(), undefined);
+});
+
+test("a tool whose view can't be prepared says so and returns to the list", async () => {
+  const host = await start();
+  await host.run();
+  // The view takes the dialog's colours before the host renders it.
+  Object.defineProperty(host.context, "theme", {
+    configurable: true,
+    get() {
+      throw new Error("no theme");
     },
-  ];
-  for (const sessions of cases) {
-    const host = await start(client(), {
-      config: { model: "openai/gpt-5" },
-      route: { name: "session", params: { sessionID: "ses_child" } },
-      sessions,
-    });
-    const text = await openDetail(host, "bash");
-    assert.match(text, /build {2}Deny/);
-  }
+  });
+  await list(host).choose("read");
+  assert.deepEqual(host.crashes, []);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["warning", "Could not show read: no theme"]],
+  );
+  assert.equal(list(host).options.current, "read");
+});
+
+test("a tool the host refuses to show says so and returns to the list", async () => {
+  const host = await start();
+  await host.run();
+  const dialogs = host.context.ui.dialog;
+  const show = dialogs.show.bind(dialogs);
+  let refuse = true;
+  dialogs.show = (render, onClose) => {
+    if (refuse) {
+      refuse = false;
+      throw new Error("dialogs are unavailable");
+    }
+    show(render, onClose);
+  };
+  await list(host).choose("read");
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["warning", "Could not show read: dialogs are unavailable"]],
+  );
+  assert.equal(list(host).options.current, "read");
+  // The browser is still in step with the host: Escape closes the list for good.
+  await host.escape();
+  assert.equal(host.dialog(), undefined);
+});
+
+test("a location that shuts down while a tool is opening leaves it closed and says to run /tools again", async () => {
+  const host = await start();
+  await host.run();
+  const chosen = list(host).choose("read");
+  // The host has removed the list, and the tool's view isn't shown yet.
+  queueMicrotask(() => {
+    host.emit("location.shutdown", { location: { directory: "/project" } });
+  });
+  await chosen;
+  assert.equal(host.dialog(), undefined);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [["info", "OpenCode unloaded this project, so run /tools again."]],
+  );
+});
+
+test("deactivating the plugin while a tool is opening leaves it closed", async () => {
+  const host = await start();
+  await host.run();
+  const chosen = list(host).choose("read");
+  let disposing: Promise<void> | undefined;
+  queueMicrotask(() => {
+    disposing = host.dispose();
+  });
+  await chosen;
+  await disposing;
+  assert.equal(host.dialog(), undefined);
+  assert.deepEqual(host.toasts, []);
 });

@@ -1,7 +1,7 @@
 import { agentAccessLines } from "./agent-text.ts";
-import type { ToolAgentAccess } from "./agents.ts";
+import type { ToolAgentAccess } from "./access.ts";
 import type { Host } from "./host.ts";
-import { type TextLine, schemaLines } from "./schema-text.ts";
+import { type TextLine, linesText, schemaLines } from "./schema-text.ts";
 import type { BrowsableTool } from "./tools.ts";
 
 export interface DetailSection {
@@ -19,7 +19,8 @@ function muted(text: string): TextLine[] {
   return [[{ text, tone: "muted" }]];
 }
 
-function textLines(text: string): TextLine[] {
+/** A text as plain lines, without the whitespace around it. */
+export function textLines(text: string): TextLine[] {
   return text
     .trim()
     .split(/\r?\n/)
@@ -28,26 +29,28 @@ function textLines(text: string): TextLine[] {
 
 /**
  * The detail view's content. The Agents section is left out when the host's agents couldn't be
- * read.
+ * read, and `inputNotice` replaces the input's fields when the host couldn't describe them.
  */
 export function toolDetail(
   host: Host,
   tool: BrowsableTool,
-  modelLabel: string | undefined,
+  subtitle: string | undefined,
   access?: ToolAgentAccess,
+  inputNotice?: string,
 ): ToolDetail {
   const detailsMissing = `${host.name} reported only this tool's name.`;
   return {
     title: tool.id,
-    subtitle:
-      modelLabel === undefined ? undefined : `As offered to ${modelLabel}`,
+    subtitle,
     sections: [
       {
         heading: "Input",
         lines:
-          tool.description === undefined && tool.parameters === undefined
-            ? muted(detailsMissing)
-            : schemaLines(tool.parameters, host.name),
+          inputNotice !== undefined
+            ? muted(inputNotice)
+            : tool.description === undefined && tool.parameters === undefined
+              ? muted(detailsMissing)
+              : schemaLines(tool.parameters, host.name),
       },
       ...(access === undefined
         ? []
@@ -63,4 +66,17 @@ export function toolDetail(
       },
     ],
   };
+}
+
+/** The plain-text fallback can't scroll, so long sections are cut short. */
+const plainTextSectionLines = 20;
+
+/** A tool's detail as one message, for hosts whose OpenTUI the detail view can't load. */
+export function plainTextDetail(detail: ToolDetail): string {
+  return detail.sections
+    .map(
+      (section) =>
+        `${section.heading}\n${linesText(section.lines.slice(0, plainTextSectionLines))}${section.lines.length > plainTextSectionLines ? "\n…" : ""}`,
+    )
+    .join("\n\n");
 }

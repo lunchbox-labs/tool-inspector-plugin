@@ -1,7 +1,7 @@
 /**
  * Works out which agents may use each tool, following the permission rules
- * OpenCode 1.19 and Kilo 7.8 apply when they offer tools to a model and when a
- * tool asks for permission.
+ * Kilo 7.8 applies when it offers tools to a model and when a tool asks for
+ * permission.
  *
  * Pass the agents from `client.app.agents()` and either the items of
  * `client.tool.list({ provider, model })` or the ids from `client.tool.ids()`.
@@ -14,17 +14,17 @@
  * saved approvals and hard limits at call time, which these rules don't show.
  */
 
-export type PermissionAction = "allow" | "ask" | "deny";
-
-export type ToolAccess = PermissionAction | "unknown";
-
-export type AgentMode = "primary" | "subagent" | "all" | "unknown";
-
-export interface PermissionRuleInput {
-  readonly permission: string;
-  readonly pattern: string;
-  readonly action: PermissionAction;
-}
+import {
+  type AgentToolAccess,
+  type PermissionRuleInput,
+  type ToolAgentAccess,
+  decide,
+  field,
+  isPermissionAction,
+  readMode,
+  sameDecision,
+  unknownDecision,
+} from "@lunchbox-labs/tool-inspector-core";
 
 export interface AgentInput {
   readonly name: string;
@@ -47,67 +47,12 @@ export interface ToolAgentAccessOptions {
   readonly sessionPermission?: unknown;
 }
 
-/** An input pattern whose access differs from the tool's general access. */
-export interface PatternAccess {
-  readonly pattern: string;
-  readonly access: PermissionAction;
-}
-
-export interface AccessDecision {
-  /**
-   * Access for inputs that no pattern in `exceptions` matches. The host can still ask at call time for
-   * paths outside the project (the `external_directory` permission), and an `ask` the user already
-   * answered with "always" may already be allowed for matching calls.
-   */
-  readonly access: ToolAccess;
-  /** Pattern-specific access in the host's precedence order: a later entry wins over an earlier one when both match. */
-  readonly exceptions: readonly PatternAccess[];
-  /**
-   * Whether the host offers the tool to the model at all. It withholds a tool only when the last rule for
-   * its permission denies the `*` pattern, so a tool can be offered even when every call is denied.
-   * `undefined` when the rules can't be read.
-   */
-  readonly offeredToModel: boolean | undefined;
-}
-
-export interface AgentToolAccess extends AccessDecision {
-  readonly agent: string;
-  readonly mode: AgentMode;
-  readonly hidden: boolean;
-  readonly native: boolean;
-  /** For agents with mode `all`: access when the agent runs as a subagent, present only when it differs. */
-  readonly whenSubagent?: AccessDecision;
-}
-
-export interface ToolAgentAccess {
-  readonly tool: string;
-  /** The permission name the host checks for this tool, such as `edit` for `write`. */
-  readonly permission: string;
-  readonly agents: readonly AgentToolAccess[];
-}
-
 const editTools = new Set(["edit", "write", "apply_patch"]);
 const mcpResourceReadTools = new Set([
   "list_mcp_resources",
   "list_mcp_resource_templates",
   "read_mcp_resource",
 ]);
-const unknownDecision: AccessDecision = {
-  access: "unknown",
-  exceptions: [],
-  offeredToModel: undefined,
-};
-const compiledWildcards = new Map<string, RegExp>();
-
-function field(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null
-    ? (Reflect.get(value, key) as unknown)
-    : undefined;
-}
-
-function isPermissionAction(value: unknown): value is PermissionAction {
-  return value === "allow" || value === "ask" || value === "deny";
-}
 
 function readRule(value: unknown): PermissionRuleInput | undefined {
   const permission = field(value, "permission");
@@ -179,92 +124,13 @@ function readToolId(value: unknown): string | undefined {
   return typeof id === "string" ? id : undefined;
 }
 
-function readMode(mode: unknown): AgentMode {
-  return mode === "primary" || mode === "subagent" || mode === "all"
-    ? mode
-    : "unknown";
-}
-
-function runsOnWindows(): boolean {
-  return typeof process !== "undefined" && process.platform === "win32";
-}
-
-// Same matching as the host's wildcard helper, including its trailing " *"
-// special case, slash normalization and case-insensitive matching on Windows.
-function compileWildcard(pattern: string, flags: string): RegExp {
-  let expression = pattern
-    .replaceAll("\\", "/")
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*")
-    .replace(/\?/g, ".");
-  if (expression.endsWith(" .*")) {
-    expression = `${expression.slice(0, -3)}( .*)?`;
-  }
-  return new RegExp(`^${expression}$`, flags);
-}
-
-function matchesWildcard(input: string, pattern: string): boolean {
-  const flags = runsOnWindows() ? "si" : "s";
-  const key = `${flags}:${pattern}`;
-  let compiled = compiledWildcards.get(key);
-  if (compiled === undefined) {
-    compiled = compileWildcard(pattern, flags);
-    compiledWildcards.set(key, compiled);
-  }
-  return compiled.test(input.replaceAll("\\", "/"));
-}
-
-// A trailing " *" also matches nothing, so "* *" covers every input too.
-function isCatchAllPattern(pattern: string): boolean {
-  return /^\*+(?: \*)?$/.test(pattern);
-}
-
-function decide(
-  permission: string,
-  rules: readonly PermissionRuleInput[],
-): AccessDecision {
-  const matching = rules.filter((rule) =>
-    matchesWildcard(permission, rule.permission),
-  );
-  const lastCatchAll = matching.findLastIndex((rule) =>
-    isCatchAllPattern(rule.pattern),
-  );
-  const access = matching[lastCatchAll]?.action ?? "ask";
-  const exceptions: PatternAccess[] = [];
-  for (const rule of matching.slice(lastCatchAll + 1)) {
-    const earlier = exceptions.findIndex(
-      (exception) => exception.pattern === rule.pattern,
-    );
-    if (earlier !== -1) {
-      exceptions.splice(earlier, 1);
-    }
-    if (exceptions.length === 0 && rule.action === access) {
-      continue;
-    }
-    exceptions.push({ pattern: rule.pattern, access: rule.action });
-  }
-  const firstChange = exceptions.findIndex(
-    (exception) => exception.access !== access,
-  );
+/**
+ * The host withholds a tool only when the last rule for its permission denies the `*` pattern, so
+ * a tool can be offered even when every call is denied.
+ */
+function offered(matching: readonly PermissionRuleInput[]): boolean {
   const lastRule = matching.at(-1);
-  return {
-    access,
-    exceptions: firstChange === -1 ? [] : exceptions.slice(firstChange),
-    offeredToModel: !(lastRule?.pattern === "*" && lastRule.action === "deny"),
-  };
-}
-
-function sameDecision(first: AccessDecision, second: AccessDecision): boolean {
-  return (
-    first.access === second.access &&
-    first.offeredToModel === second.offeredToModel &&
-    first.exceptions.length === second.exceptions.length &&
-    first.exceptions.every(
-      (exception, index) =>
-        exception.pattern === second.exceptions[index]?.pattern &&
-        exception.access === second.exceptions[index].access,
-    )
-  );
+  return !(lastRule?.pattern === "*" && lastRule.action === "deny");
 }
 
 function denyAll(permission: string): PermissionRuleInput {
@@ -321,14 +187,18 @@ function agentAccess(
   const primaryDecision = () =>
     sessionRules === undefined
       ? unknownDecision
-      : decide(permission, [...agentRules, ...sessionRules]);
+      : decide(permission, [...agentRules, ...sessionRules], offered);
   const subagentDecision = () =>
     primaryTools === undefined || sessionRules === undefined
       ? unknownDecision
-      : decide(permission, [
-          ...agentRules,
-          ...subagentSessionRules(agentRules, sessionRules, primaryTools),
-        ]);
+      : decide(
+          permission,
+          [
+            ...agentRules,
+            ...subagentSessionRules(agentRules, sessionRules, primaryTools),
+          ],
+          offered,
+        );
   switch (mode) {
     case "subagent":
       return { ...summary, ...subagentDecision() };

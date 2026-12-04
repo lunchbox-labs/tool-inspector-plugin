@@ -7,4 +7,4 @@ Browse the tools available to agents from the OpenCode or Kilo TUI: each tool's 
 | OpenCode | [`@lunchbox-labs/opencode-tool-inspector`](packages/opencode) |
 | Kilo | [`@lunchbox-labs/kilo-tool-inspector`](packages/kilo) |
 
-Both bundle the shared source in [packages/core](packages/core), which is not published. The [wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki) has the [usage](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Usage) and [developer](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Developer) guides.
+Version 1.0 of the OpenCode package requires OpenCode 2.4.3 or newer; 0.3.x is the last release for OpenCode 1. Both bundle the shared source in [packages/core](packages/core), which is not published. The [wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki) has the [usage](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Usage) and [developer](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Developer) guides.

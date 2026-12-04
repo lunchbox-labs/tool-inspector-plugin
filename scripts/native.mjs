@@ -1,11 +1,15 @@
-// Runs the native TUI check for one host, named by NATIVE_HOST. Only Kilo has one.
+// Runs the native check for one host, named by NATIVE_HOST: Kilo's TUI check, or the check of
+// the OpenCode package's server part in a real OpenCode server.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const checks = { kilo: "../packages/kilo/tests/kilo.native.mjs" };
+const checks = {
+  kilo: "../packages/kilo/tests/kilo.native.mjs",
+  opencode: "../packages/opencode/tests/opencode.native.ts",
+};
 const host = process.env.NATIVE_HOST ?? "kilo";
 if (!Object.hasOwn(checks, host)) {
   console.error(
@@ -20,6 +24,7 @@ let result;
 try {
   result = spawnSync(
     process.execPath,
+    // The OpenCode check is TypeScript, which the supported Node versions run as it is.
     [fileURLToPath(new URL(checks[host], import.meta.url))],
     { stdio: "inherit", env: { ...process.env, NATIVE_CHECK_ROOT: root } },
   );

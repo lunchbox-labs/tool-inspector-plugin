@@ -1,6 +1,6 @@
 {
   "name": "@lunchbox-labs/kilo-tool-inspector",
-  "version": "0.3.3",
+  "version": "1.0.0",
   "description": "Inspect the tools available to Kilo agents from the TUI",
   "license": "MIT",
   "type": "module",

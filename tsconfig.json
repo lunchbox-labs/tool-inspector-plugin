@@ -13,11 +13,7 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true
   },
-  "include": [
-    "packages/core/src/**/*.ts",
-    "packages/core/tests/**/*.ts",
-    "packages/opencode/src/**/*.ts",
-    "packages/opencode/tests/**/*.ts",
-    "packages/opencode/tsdown.config.ts"
-  ]
+  // Core's own program; each host package's tsconfig.json extends this one and checks the
+  // package against its host's types.
+  "include": ["packages/core/src/**/*.ts", "packages/core/tests/**/*.ts"]
 }

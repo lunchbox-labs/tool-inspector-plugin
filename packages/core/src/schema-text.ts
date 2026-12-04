@@ -220,9 +220,9 @@ function pointerTarget(root: JsonObject, reference: string): unknown {
 const definitionSections = ["#/$defs/", "#/definitions/"];
 
 /**
- * The schema a local reference names, and the reference as the schema spells it. OpenCode 1.19
- * and Kilo 7.8 rename zod's `$defs` to `definitions` without rewriting the references to them,
- * so a miss under either name is retried under the other.
+ * The schema a local reference names, and the reference as the schema spells it. Hosts with the
+ * OpenCode 1 plugin API, such as Kilo 7.8, rename zod's `$defs` to `definitions` without
+ * rewriting the references to them, so a miss under either name is retried under the other.
  */
 function referenceTarget(
   root: JsonObject,

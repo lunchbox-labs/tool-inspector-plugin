@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentAccessLines } from "../../core/src/agent-text.ts";
-import { resolveToolAgentAccess } from "../../core/src/agents.ts";
-import { linesText } from "../../core/src/schema-text.ts";
+import {
+  agentAccessLines,
+  linesText,
+} from "@lunchbox-labs/tool-inspector-core";
+import { resolveToolAgentAccess } from "../src/agents.ts";
 import { kiloHost } from "../src/host.ts";
 
 const allowAll = { permission: "*", pattern: "*", action: "allow" } as const;

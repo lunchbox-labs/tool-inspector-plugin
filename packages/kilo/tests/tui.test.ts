@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fakeHost } from "../../core/tests/tui-harness.ts";
+import { fakeHost } from "./tui-harness.ts";
 import plugin from "../src/tui.ts";
 
 const readTool = {
@@ -102,7 +102,7 @@ function client(overrides: Record<string, unknown> = {}) {
 
 async function start(sdk: unknown, options?: Parameters<typeof fakeHost>[1]) {
   const host = fakeHost(sdk, options);
-  await plugin.tui(host.api as never, undefined, {} as never);
+  await plugin.tui(host.api, undefined, {} as never);
   return host;
 }
 

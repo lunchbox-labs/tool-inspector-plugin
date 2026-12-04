@@ -66,14 +66,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        # Only Kilo has a native TUI check.
-        host: [kilo]
+        # Kilo's check drives its TUI; OpenCode's asks a real server's plugin RPC for the tools.
+        host: [kilo, opencode]
         version: [latest-compatible, floor]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
       NATIVE_HOST: ${{ matrix.host }}
+      # Each host reads only its own lane variable.
       KILO_TEST_VERSION: ${{ matrix.version }}
+      OPENCODE_TEST_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -109,5 +111,5 @@ jobs:
             node_modules
             packages/*/node_modules
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
-      - name: Load the packed plugin in a native ${{ matrix.host }} TUI
+      - name: Load the packed plugin in a native ${{ matrix.host }}
         run: npm run test:native
