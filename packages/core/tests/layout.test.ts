@@ -48,7 +48,11 @@ const hosts: Record<string, { own: RegExp; other: RegExp }> = {
 test("core imports no package, and its tests only Node and core itself", async () => {
   for (const [file, specifiers] of await imports("core/src")) {
     for (const specifier of specifiers) {
-      assert.match(specifier, sibling, file);
+      assert.match(
+        specifier,
+        sibling,
+        `${file} imports ${specifier}. Core imports no package, so each host package can bundle it and declare no dependencies: put code that needs a package in that host's package. If core needs a runtime dependency all the same, add it to each host package's dependencies and to deps.onlyImport in both tsdown.config.ts files, and update this test and the host packages' baseline and package tests.`,
+      );
     }
   }
   for (const [file, specifiers] of await imports("core/tests")) {

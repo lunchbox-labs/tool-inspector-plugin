@@ -45,6 +45,8 @@ interface Rendering {
   typedFields: Map<string, string>;
   /** Merged `allOf` schemas that left out members nested too deeply to follow. */
   cutMerges: WeakSet<JsonObject>;
+  /** Names already taken from references, as a definition shared by many fields repeats one. */
+  referenceNames: Map<string, string>;
 }
 
 interface DefinitionListing {
@@ -306,9 +308,17 @@ function resolveReference(
   return { node: current, visiting: chain, definition };
 }
 
-function referenceName(reference: string): string {
-  const name = reference.split("/").at(-1) ?? "";
-  return name === "" || name === "#" ? "the whole input" : name;
+function referenceName(reference: string, rendering: Rendering): string {
+  let name = rendering.referenceNames.get(reference);
+  if (name === undefined) {
+    const last = reference.slice(reference.lastIndexOf("/") + 1);
+    name =
+      last === "" || last === "#"
+        ? "the whole input"
+        : shortened(last, maximumLineLength);
+    rendering.referenceNames.set(reference, name);
+  }
+  return name;
 }
 
 function nonEmptyList(value: unknown): unknown[] | undefined {
@@ -404,7 +414,7 @@ function ownType(schema: JsonObject): string | undefined {
 
 /** Names a reference back into a definition being expanded. */
 function recursiveTypeName(reference: string, rendering: Rendering): string {
-  const name = referenceName(reference);
+  const name = referenceName(reference, rendering);
   // Generated names, such as zod's `__schema0` for a recursive schema, mean nothing to users.
   if (!name.startsWith("__")) {
     return name;
@@ -412,7 +422,7 @@ function recursiveTypeName(reference: string, rendering: Rendering): string {
   const target = referenceTarget(rendering.root, reference);
   const type = target === undefined ? undefined : ownType(target.schema);
   if (type !== undefined) {
-    return type;
+    return shortened(type, maximumLineLength);
   }
   const path =
     rendering.typedFields.get(reference) ??
@@ -472,7 +482,7 @@ function typeName(
     return known === "any"
       ? resolved.unresolvedReference === undefined
         ? "reference chain too long"
-        : `unresolved reference ${referenceName(resolved.unresolvedReference)}`
+        : `unresolved reference ${referenceName(resolved.unresolvedReference, rendering)}`
       : known;
   }
   const node = mergedAllOf(resolved.node, rendering, resolved.visiting);
@@ -521,7 +531,10 @@ function typeName(
       ? "any"
       : namedValues(
           typeNames,
-          (item) => (item === "array" ? (array ??= arrayName()) : String(item)),
+          (item) =>
+            item === "array"
+              ? (array ??= arrayName())
+              : shortened(String(item), maximumLineLength),
           " | ",
         );
   }
@@ -534,7 +547,7 @@ function typeName(
     }
     return "object";
   }
-  return typeof type === "string" ? type : "any";
+  return typeof type === "string" ? shortened(type, maximumLineLength) : "any";
 }
 
 const unboundedLimits = new Set([
@@ -567,10 +580,11 @@ function constraintNotes(node: JsonObject): string[] {
   count("minItems", "min items");
   count("maxItems", "max items");
   if (typeof node.format === "string") {
-    notes.push(`format ${node.format}`);
+    notes.push(`format ${shortened(node.format, maximumLineLength)}`);
   }
   if (typeof node.pattern === "string") {
-    notes.push(`pattern "${node.pattern.replaceAll("\n", "\\n")}"`);
+    const pattern = shortened(node.pattern, maximumLineLength);
+    notes.push(`pattern "${pattern.replaceAll("\n", "\\n")}"`);
   }
   if (Object.hasOwn(node, "default")) {
     notes.push(`default ${literal(node.default)}`);
@@ -876,10 +890,10 @@ function writeProperties(
       );
     }
     if (rendering.lines.length === linesAfterHeading) {
-      rendering.lines[linesAfterHeading - 1] = [
+      rendering.lines[linesAfterHeading - 1] = fittedLine([
         ...heading,
         muted(`  ${typeName(variant, rendering, visiting, depth)}`),
-      ];
+      ]);
     }
   });
 }
@@ -889,7 +903,7 @@ function rawSchemaLines(hostName: string, schema: JsonObject): TextLine[] {
     [muted(`${hostName} reported this input schema:`)],
     ...JSON.stringify(schema, undefined, indentWidth)
       .split("\n")
-      .map((line) => [muted(line)]),
+      .map((line) => fittedLine([muted(line)])),
   ];
 }
 
@@ -928,7 +942,7 @@ function rootLines(rendering: Rendering, schema: JsonObject): TextLine[] {
       ? capped(rawSchemaLines(rendering.hostName, schema))
       : [[muted("Takes no input.")]];
   }
-  return [[plain("Input is "), { text: type, tone: "name" }]];
+  return [fittedLine([plain("Input is "), { text: type, tone: "name" }])];
 }
 
 /**
@@ -950,6 +964,7 @@ export function schemaLines(schema: unknown, hostName: string): TextLine[] {
     depthCutoffs: 0,
     typedFields: new Map(),
     cutMerges: new WeakSet(),
+    referenceNames: new Map(),
   };
   try {
     return rootLines(rendering, schema);

@@ -7,7 +7,7 @@ For contributors and maintainers working on Tool Inspector:
 - [RPC](#rpc): the tool list the OpenCode package serves to other clients.
 - [Publishing](Publishing): trusted publisher setup and the release workflow.
 
-The plugin's state machines are documented in [docs/state-machines.md](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/docs/state-machines.md). These wiki pages are published from [docs/wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/tree/main/docs/wiki) on every push to `main` that changes them; change them there.
+These wiki pages are published from [docs/wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/tree/main/docs/wiki) on every push to `main` that changes them; change them there.
 
 The repository's [AGENTS.md](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/AGENTS.md) and linked shared standards remain the authoritative machine instructions. [User documentation](Home#user-documentation) covers installation and everyday use.
 
@@ -27,7 +27,7 @@ A `Host` profile holds what the shared code needs from a host as data: the host'
 
 OpenCode 2 lists tools to server plugins only, so the OpenCode package has two parts. The server part (`src/server.ts`) registers an [RPC](#rpc) (`src/rpc.ts`) that returns the tool registry (`src/list-tools.ts`) with each tool's input converted to JSON Schema (`src/input-schema.ts`), in the order of cases OpenCode's `packages/core/src/tool/runtime.ts` takes. The TUI part (`src/tui.ts`) calls it, reads agents and session rules through the client, and shows the browser.
 
-Shared tooling (TypeScript, ESLint, Prettier and the test runner) lives at the root. Each package is typechecked by its own `tsconfig.json`: the root one for core, and in each host package one that extends it and checks the package against its host's plugin types. Tests live with the package they test: core's in `packages/core/tests`, with the OpenTUI stand-ins the host packages' tests use, and each host's own tests, fake host, baseline and packed-package tests in its own `tests` folder. The release workflow tests are in the root `tests` folder.
+Shared tooling (TypeScript, ESLint, Prettier and the test runner) lives at the root. Each package is typechecked by its own `tsconfig.json`: the root one for core, and in each host package one that extends it and checks the package against its host's plugin types. Tests live with the package they test: core's in `packages/core/tests`, with the OpenTUI stand-ins the host packages' tests use, and each host's own tests, fake host, baseline and packed-package tests in its own `tests` folder. The root `tests` folder holds the release workflow tests and the repository-wide checks of the docs, the shared version and the agent tooling layout.
 
 Core's package exports are its TypeScript source, which npm links into the workspace's `node_modules`, so unit tests and typechecking run against it without a build.
 
@@ -67,7 +67,7 @@ Each tool has its `id`, `description`, the `permission` action OpenCode checks f
 
 | Command | Coverage |
 | --- | --- |
-| `npm run check` | Typechecking, lint, formatting and unit tests for every package |
+| `npm run check` | Typechecking, lint, formatting and unit tests for every package, and checks of the docs' links, the shared version and the agent tooling layout |
 | `npm run test:package` | Each host package's tarball installed on its own outside the workspace: core bundled in and not installed, only the expected imports left external, and each export loaded and typechecked. For OpenCode that includes the server part listing tools through the installed `effect` |
 | `npm run test:native` | With `NATIVE_HOST=kilo`, the packed Kilo package in a real Kilo CLI TUI: live APIs, filtering, details, paging, Escape and repeated opens. With `NATIVE_HOST=opencode`, the packed OpenCode package's server part in a real OpenCode server: loaded from one `plugins` entry, listing OpenCode's own tools over the plugin RPC |
 
