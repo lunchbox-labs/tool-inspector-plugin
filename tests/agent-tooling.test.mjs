@@ -96,6 +96,24 @@ test("CLAUDE.md only loads AGENTS.md", async (t) => {
   );
 });
 
+test("AGENTS.md links the shared Lunchbox Labs standards", async () => {
+  const instructions = await readFile(new URL("AGENTS.md", root), "utf8");
+  for (const page of [
+    "common",
+    "workflows",
+    "npm-packages",
+    "agent-tooling",
+    "state-machines",
+  ]) {
+    assert.ok(
+      instructions.includes(
+        `](https://github.com/lunchbox-labs/.github/blob/main/agent-guidance/${page}.md)`,
+      ),
+      `The org's shared standards apply here and GitHub doesn't load them: keep AGENTS.md's link to agent-guidance/${page}.md`,
+    );
+  }
+});
+
 test("each canonical skill names itself and has a Claude Code forwarder with the same description", async () => {
   for (const [procedure, { data, body }] of canonical) {
     const path = `.agents/skills/${procedure}/SKILL.md`;

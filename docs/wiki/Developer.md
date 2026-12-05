@@ -9,7 +9,7 @@ For contributors and maintainers working on Tool Inspector:
 
 These wiki pages are published from [docs/wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/tree/main/docs/wiki) on every push to `main` that changes them; change them there.
 
-The repository's [AGENTS.md](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/AGENTS.md) remains the authoritative machine instructions. [User documentation](Home#user-documentation) covers installation and everyday use.
+The repository's [AGENTS.md](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/AGENTS.md) and linked shared standards remain the authoritative machine instructions. [User documentation](Home#user-documentation) covers installation and everyday use.
 
 ## Workspace layout
 
