@@ -21,6 +21,13 @@ import {
   serverPartHint,
   toolNotes,
 } from "./host.ts";
+import {
+  type McpServer,
+  mcpNamespace,
+  readMcpServers,
+  serverFor,
+  serverLabel,
+} from "./mcp-servers.ts";
 import { listedTools, toolInspectorRpc } from "./rpc.ts";
 
 type Context = Plugin.Context;
@@ -28,6 +35,16 @@ type Location = NonNullable<Context["location"]>;
 type DetailRenderer = Awaited<ReturnType<typeof createDetailView>>;
 
 const toastTitle = "Tool Inspector";
+/**
+ * The heading of the tools not matched to an MCP server, while some are: built-in and plugin
+ * tools, and MCP tools whose server can't be told apart. The host's select orders
+ * a filtered list's groups by their best match and shows no heading for options without one, so
+ * without it they would read as the MCP server's above them (upstream
+ * `packages/tui/src/ui/dialog-select.tsx`).
+ */
+const otherToolsCategory = "Other tools";
+/** How much of a server's error the toast shows; OpenCode's `/mcps` shows all of it. */
+const errorLength = 80;
 /** The input mode the host is in while any dialog is open. */
 const dialogMode = "modal";
 /**
@@ -49,14 +66,25 @@ interface CatalogTool extends BrowsableTool {
   codeModeInput: unknown;
   codeModeInputError: string | undefined;
   codeModeDescription: string | undefined;
+  /** The namespace the tool is registered under. */
+  namespace: string | undefined;
+  /** The MCP server the tool comes from, if any. */
+  server: McpServer | undefined;
+}
+
+interface Notice {
+  variant: "info" | "warning";
+  message: string;
 }
 
 interface ToolCatalog {
   tools: CatalogTool[];
   /** Each tool's access per agent, undefined when the host's agents couldn't be read. */
   access: ReadonlyMap<string, ToolAgentAccess> | undefined;
-  /** Why tool details leave out agents, shown once as a toast. */
-  agentsNotice: string | undefined;
+  /** Why tool details leave out agents. */
+  agentsNotice: Notice | undefined;
+  /** Why MCP servers' tools aren't listed or grouped. */
+  serversNotice: Notice | undefined;
   /**
    * The listed agents whose rules deny `execute` for every input, which get Code Mode tools as
    * direct tools. Undefined when the agents or some agent's rules couldn't be read.
@@ -135,11 +163,25 @@ async function readTools(
       codeModeInput: tool.codeModeInput,
       codeModeInputError: tool.codeModeInputError,
       codeModeDescription: tool.codeModeDescription,
+      namespace: tool.namespace,
+      server: undefined,
     });
   }
-  return [...byId.values()].sort((left, right) =>
-    left.id.localeCompare(right.id),
-  );
+  return [...byId.values()];
+}
+
+/** Tools outside MCP servers first, then each server's tools under the server's name. */
+function compareTools(left: CatalogTool, right: CatalogTool): number {
+  if (left.server?.name !== right.server?.name) {
+    if (left.server === undefined) {
+      return -1;
+    }
+    if (right.server === undefined) {
+      return 1;
+    }
+    return left.server.name.localeCompare(right.server.name);
+  }
+  return left.id.localeCompare(right.id);
 }
 
 async function readAgents(
@@ -156,6 +198,22 @@ async function readAgents(
     throw new Error("the response wasn't an agent list");
   }
   return agents as unknown[];
+}
+
+async function readServers(
+  context: Context,
+  location: Location,
+  signal: AbortSignal,
+): Promise<McpServer[]> {
+  const response: unknown = await context.client.mcp.list(
+    { location: locationRef(location) },
+    { signal },
+  );
+  const servers = readMcpServers(response);
+  if (servers === undefined) {
+    throw new Error("the response wasn't a server list");
+  }
+  return servers;
 }
 
 /**
@@ -207,6 +265,72 @@ function nameList(names: readonly string[]): string {
   return names.length < 2
     ? names.join("")
     : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+}
+
+/** The first line of an error, which for a local server's exit can go on with its stderr. */
+function briefError(error: string): string {
+  const line =
+    error
+      .split("\n")
+      .map((part) => part.trim())
+      .find((part) => part !== "") ?? "";
+  return line.length > errorLength
+    ? `${line.slice(0, errorLength - 1)}…`
+    : line;
+}
+
+/** Why a server that isn't connected has no tools listed. */
+function notConnected(server: McpServer): string {
+  const error = briefError(server.error ?? "");
+  switch (server.status) {
+    case "pending":
+      return "still connecting";
+    case "disabled":
+      return "disabled";
+    case "failed":
+      return error === "" ? "failed to connect" : `failed to connect: ${error}`;
+    case "needs_auth":
+      return "needs authentication";
+    case "connected":
+    case "unknown":
+      return "not connected";
+  }
+}
+
+/**
+ * Which servers aren't connected and have no tools listed, and why. A server that isn't connected
+ * can still have the tools OpenCode last listed for it, under its namespace, unless it is disabled.
+ */
+function unlistedServersNotice(
+  servers: readonly McpServer[],
+  tools: readonly CatalogTool[],
+): Notice | undefined {
+  const listed = new Set(tools.map((tool) => tool.namespace));
+  const unlisted = servers.filter(
+    (server) =>
+      server.status === "disabled" ||
+      (server.status !== "connected" && !listed.has(mcpNamespace(server.name))),
+  );
+  if (unlisted.length === 0) {
+    return undefined;
+  }
+  const reasons = unlisted
+    .map((server) => `${server.name} (${notConnected(server)})`)
+    .join(", ");
+  const connecting = unlisted
+    .filter((server) => server.status === "pending")
+    .map((server) => server.name);
+  const retry =
+    connecting.length === 0
+      ? ""
+      : ` Run /tools again once ${nameList(connecting)} ${connecting.length === 1 ? "has" : "have"} connected.`;
+  const failed = unlisted.some(
+    (server) => server.status === "failed" || server.status === "needs_auth",
+  );
+  return {
+    variant: failed ? "warning" : "info",
+    message: `${opencodeHost.name} isn't connected to these MCP servers, so their tools aren't listed: ${reasons}.${retry}${failed ? " Run /mcps to see details." : ""}`,
+  };
 }
 
 /** How agents reach a tool that runs in Code Mode. */
@@ -273,7 +397,22 @@ async function readCatalog(
       return undefined;
     },
   );
+  let serversFailure: string | undefined;
+  const serversRead = readServers(context, location, signal).catch(
+    (error: unknown) => {
+      serversFailure = errorText(error);
+      return undefined;
+    },
+  );
   const tools = await readTools(context, location, signal);
+  const servers = await serversRead;
+  for (const tool of tools) {
+    tool.server =
+      servers === undefined || tool.namespace === undefined
+        ? undefined
+        : serverFor(tool.namespace, servers);
+  }
+  tools.sort(compareTools);
   const agents = await agentsRead;
   let access: Map<string, ToolAgentAccess> | undefined;
   let deniedExecute: string[] | undefined;
@@ -300,8 +439,18 @@ async function readCatalog(
     deniedExecute,
     agentsNotice:
       access === undefined
-        ? `Could not read ${opencodeHost.name}'s agents (${agentsFailure ?? "no reason given"}), so tool details don't show which agents can use each tool.`
+        ? {
+            variant: "warning",
+            message: `Could not read ${opencodeHost.name}'s agents (${agentsFailure ?? "no reason given"}), so tool details don't show which agents can use each tool.`,
+          }
         : undefined,
+    serversNotice:
+      servers === undefined
+        ? {
+            variant: "warning",
+            message: `Could not read ${opencodeHost.name}'s MCP servers (${serversFailure ?? "no reason given"}), so MCP tools aren't matched to their servers and servers that aren't connected aren't named.`,
+          }
+        : unlistedServersNotice(servers, tools),
   };
 }
 
@@ -313,6 +462,18 @@ function registerToolBrowser(context: Context): () => void {
       message,
       duration: variant === "warning" ? 10_000 : 5_000,
     });
+  };
+  /** Shows the notices as one toast, since the host's next toast replaces the one on screen. */
+  const notify = (...given: (Notice | undefined)[]) => {
+    const notices = given.filter((notice) => notice !== undefined);
+    if (notices.length > 0) {
+      toast(
+        notices.some((notice) => notice.variant === "warning")
+          ? "warning"
+          : "info",
+        notices.map((notice) => notice.message).join("\n"),
+      );
+    }
   };
 
   let disposed = false;
@@ -416,6 +577,9 @@ function registerToolBrowser(context: Context): () => void {
           ? undefined
           : `Tool Inspector couldn't read this input: ${reason}. ${opencodeHost.name} still describes it to the model.`;
       const notes = [
+        ...(tool.server === undefined
+          ? []
+          : [`From the ${serverLabel(tool.server)}.`]),
         ...(Object.hasOwn(toolNotes, tool.id) ? toolNotes[tool.id] : []),
         ...(tool.codeMode
           ? [codeModeNote(catalog.deniedExecute, catalog.access?.get(tool.id))]
@@ -480,6 +644,7 @@ function registerToolBrowser(context: Context): () => void {
     list(catalog: ToolCatalog, current: string | undefined) {
       const sameView = viewContext();
       const shown = display();
+      const grouped = catalog.tools.some((tool) => tool.server !== undefined);
       const selection = context.ui.dialog.select({
         title: "Tools",
         placeholder: "Search tools",
@@ -490,6 +655,11 @@ function registerToolBrowser(context: Context): () => void {
           return {
             title: tool.id,
             value: tool.id,
+            ...(tool.server !== undefined
+              ? { category: `MCP: ${tool.server.name}` }
+              : grouped
+                ? { category: otherToolsCategory }
+                : {}),
             ...(summary === "" ? {} : { description: summary }),
             ...(footer === undefined ? {} : { footer }),
           };
@@ -556,12 +726,17 @@ function registerToolBrowser(context: Context): () => void {
       }
       if (catalog.tools.length === 0) {
         close();
-        toast("info", `${opencodeHost.name} reported no tools.`);
+        // Without tools there are no details to leave agents out of.
+        notify(
+          {
+            variant: "info",
+            message: `${opencodeHost.name} reported no tools.`,
+          },
+          catalog.serversNotice,
+        );
         return;
       }
-      if (catalog.agentsNotice !== undefined) {
-        toast("warning", catalog.agentsNotice);
-      }
+      notify(catalog.agentsNotice, catalog.serversNotice);
       views.list(catalog, undefined);
     } catch (error) {
       if (loading.active === revision) {

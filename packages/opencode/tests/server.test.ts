@@ -14,7 +14,7 @@ function registered(tools: unknown[]): Registered {
   return tools as unknown as Registered;
 }
 
-test("each registered tool is listed with its permission, Code Mode and input", async () => {
+test("each registered tool is listed with its permission, Code Mode, namespace and input", async () => {
   const output = await listTools(
     registered([
       {
@@ -27,6 +27,7 @@ test("each registered tool is listed with its permission, Code Mode and input", 
         id: "github_search",
         description: "Searches GitHub.",
         input: { type: "object", properties: { query: { type: "string" } } },
+        options: { namespace: "github" },
       },
       { id: "ping" },
       { id: "broken", description: "Odd input.", input: 12, options: {} },
@@ -52,6 +53,7 @@ test("each registered tool is listed with its permission, Code Mode and input", 
         permission: "github_search",
         codeMode: true,
         input: { type: "object", properties: { query: { type: "string" } } },
+        namespace: "github",
       },
       {
         id: "ping",
@@ -74,8 +76,12 @@ test("each registered tool is listed with its permission, Code Mode and input", 
 test("options of the wrong type fall back instead of making the answer invalid", async () => {
   const output = await listTools(
     registered([
-      { id: "a", description: 5, options: { permission: 5, codemode: "no" } },
-      { id: "b", description: "", options: { permission: "" } },
+      {
+        id: "a",
+        description: 5,
+        options: { permission: 5, codemode: "no", namespace: 5 },
+      },
+      { id: "b", description: "", options: { permission: "", namespace: "" } },
       { id: "c", description: "", options: "none" },
       { id: "d", description: "", options: null },
     ]),
@@ -339,6 +345,10 @@ test("the host passes on only what the contract declares, so the tests' RPC does
     );
   }
   assert.deepEqual(await answer(() => ({ tools: [read] })), { tools: [read] });
+  const namespaced = { ...read, namespace: "github" };
+  assert.deepEqual(await answer(() => ({ tools: [namespaced] })), {
+    tools: [namespaced],
+  });
   await rejectsAs(
     answer(() => ({ tools: [] }), "text"),
     "rpc.invalid_input",

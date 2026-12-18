@@ -16,7 +16,7 @@ The entry loads the package's server part, which reads OpenCode's tool registry,
 
 ## Browse tools
 
-Run `/tools`, or **Browse tools** from the command palette, to list every tool registered for the project: built-in, plugin and MCP tools. Type to filter the list by tool name, press Enter to see a tool's input schema, the agents that can use it and its full description, and press Escape to return to the list.
+Run `/tools`, or **Browse tools** from the command palette, to list every tool registered for the project: built-in, plugin and MCP tools, with each MCP server's tools under its name. A toast names the configured MCP servers OpenCode isn't connected to, whose tools aren't listed. Type to filter the list by tool name or MCP server, press Enter to see a tool's input schema, the agents that can use it and its full description, and press Escape to return to the list.
 
 A tool's detail shows each agent's access under its configured permission rules and the current session's. It also says when only some models are offered the tool, and when agents with Code Mode call it through `execute`.
 

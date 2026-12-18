@@ -932,6 +932,384 @@ test("when agents can't be read the detail opens without them and one toast says
   }
 });
 
+const githubTool = { ...searchTool, namespace: "github" };
+const issueTool = {
+  id: "linear_create_issue",
+  description: "Create an issue.",
+  permission: "linear_create_issue",
+  codeMode: true,
+  namespace: "linear",
+  input: { type: "object" },
+};
+/** A plugin's tool, under a namespace of the plugin's own. */
+const pluginTool = {
+  id: "opencode_publish",
+  description: "Publish a page.",
+  permission: "opencode_publish",
+  codeMode: true,
+  namespace: "opencode",
+  input: { type: "object" },
+};
+
+test("MCP tools are listed under their server after the other tools, and a tool's detail names its server", async () => {
+  const requests: { input: unknown; signal: boolean }[] = [];
+  const host = await start(
+    server({
+      async tools() {
+        return {
+          tools: [issueTool, githubTool, readTool, pluginTool, shellTool],
+        };
+      },
+      async mcp(input, request) {
+        requests.push({ input, signal: request.signal !== undefined });
+        return {
+          data: [
+            { name: "linear", status: { status: "connected" } },
+            {
+              name: "github",
+              status: { status: "connected" },
+              title: "GitHub",
+            },
+          ],
+        };
+      },
+    }),
+  );
+  await host.run();
+  assert.deepEqual(requests, [
+    { input: { location: { directory: "/project" } }, signal: true },
+  ]);
+  assert.deepEqual(
+    list(host).options.options.map((option) => [option.title, option.category]),
+    [
+      // While some tools are a server's, the others have a heading too, so that a filtered list,
+      // which the host orders by match, can't show them under a server's heading.
+      ["opencode_publish", "Other tools"],
+      ["read", "Other tools"],
+      ["shell", "Other tools"],
+      ["github_search", "MCP: github"],
+      ["linear_create_issue", "MCP: linear"],
+    ],
+  );
+  assert.deepEqual(host.toasts, []);
+  await list(host).choose("github_search");
+  const github = host.dialog();
+  assert.equal(github?.kind, "detail");
+  assert.match(
+    github.text,
+    /^From the github MCP server \(GitHub\)\.\nAgents with Code Mode call this through execute\./,
+  );
+  await host.escape();
+  assert.match(
+    (await openDetail(host, "linear_create_issue")).text,
+    /^From the linear MCP server\.\nAgents with Code Mode/,
+  );
+  assert.match(
+    (await openDetail(host, "opencode_publish")).text,
+    /^Agents with Code Mode/,
+  );
+});
+
+test("servers that aren't connected are named in the one toast, with why agents couldn't be read", async () => {
+  const host = await start(
+    server({
+      async tools() {
+        return { tools: [readTool, githubTool] };
+      },
+      async agents() {
+        throw new Error("connection refused");
+      },
+      async mcp() {
+        return {
+          data: [
+            { name: "github", status: { status: "connected" } },
+            { name: "linear", status: { status: "pending" } },
+            {
+              name: "jira",
+              status: { status: "failed", error: "spawn jira ENOENT" },
+            },
+            {
+              name: "notion",
+              status: { status: "needs_auth", error: "Unauthorized" },
+            },
+            { name: "docs", status: { status: "disabled" } },
+            // Connected, with no tools.
+            { name: "empty", status: { status: "connected" } },
+          ],
+        };
+      },
+    }),
+  );
+  await host.run();
+  assert.deepEqual(
+    list(host).options.options.map((option) => option.title),
+    ["read", "github_search"],
+  );
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message, toast.duration]),
+    [
+      [
+        "warning",
+        [
+          "Could not read OpenCode's agents (connection refused), so tool details don't show which agents can use each tool.",
+          "OpenCode isn't connected to these MCP servers, so their tools aren't listed: linear (still connecting), jira (failed to connect: spawn jira ENOENT), notion (needs authentication), docs (disabled). Run /tools again once linear has connected. Run /mcps to see details.",
+        ].join("\n"),
+        10_000,
+      ],
+    ],
+  );
+});
+
+test("servers that are only connecting or disabled are an info toast, also when there are no tools", async () => {
+  const host = await start(
+    server({
+      async tools() {
+        return { tools: [] };
+      },
+      // With no tools there are no details to leave agents out of.
+      async agents() {
+        throw new Error("connection refused");
+      },
+      async mcp() {
+        return {
+          data: [
+            { name: "github", status: { status: "pending" } },
+            { name: "linear", status: { status: "pending" } },
+            { name: "docs", status: { status: "disabled" } },
+          ],
+        };
+      },
+    }),
+  );
+  await host.run();
+  assert.equal(host.dialog(), undefined);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [
+      [
+        "info",
+        [
+          "OpenCode reported no tools.",
+          "OpenCode isn't connected to these MCP servers, so their tools aren't listed: github (still connecting), linear (still connecting), docs (disabled). Run /tools again once github and linear have connected.",
+        ].join("\n"),
+      ],
+    ],
+  );
+});
+
+test("a server that isn't connected but still has the tools OpenCode last listed groups them and isn't in the toast", async () => {
+  const host = await start(
+    server({
+      async tools() {
+        return { tools: [readTool, githubTool] };
+      },
+      async mcp() {
+        return {
+          data: [
+            {
+              name: "github",
+              status: { status: "failed", error: "connection closed" },
+            },
+          ],
+        };
+      },
+    }),
+  );
+  await host.run();
+  assert.deepEqual(
+    list(host).options.options.map((option) => option.category),
+    ["Other tools", "MCP: github"],
+  );
+  assert.deepEqual(host.toasts, []);
+});
+
+test("a failed server's error is cut to its first line in the toast, which points to /mcps", async () => {
+  const host = await start(
+    server({
+      async mcp() {
+        return {
+          data: [
+            {
+              name: "jira",
+              status: {
+                status: "failed",
+                error: `\nMCP server process exited with code 1: ${"x".repeat(100)}\n    at main (server.js:1:1)`,
+              },
+            },
+          ],
+        };
+      },
+    }),
+  );
+  await host.run();
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [
+      [
+        "warning",
+        `OpenCode isn't connected to these MCP servers, so their tools aren't listed: jira (failed to connect: MCP server process exited with code 1: ${"x".repeat(40)}…). Run /mcps to see details.`,
+      ],
+    ],
+  );
+});
+
+test("tools under a namespace two servers could have aren't grouped, and neither server is named while some are listed", async () => {
+  const docsTool = {
+    ...searchTool,
+    id: "acme_docs_search",
+    permission: "acme_docs_search",
+    namespace: "acme_docs",
+  };
+  const host = await start(
+    server({
+      async tools() {
+        return { tools: [readTool, docsTool] };
+      },
+      async mcp() {
+        return {
+          data: [
+            // Still connecting, so it may have the tools OpenCode last listed for it.
+            { name: "acme.docs", status: { status: "pending" } },
+            { name: "acme_docs", status: { status: "connected" } },
+          ],
+        };
+      },
+    }),
+  );
+  await host.run();
+  assert.deepEqual(
+    list(host).options.options.map((option) => [option.title, option.category]),
+    [
+      ["acme_docs_search", undefined],
+      ["read", undefined],
+    ],
+  );
+  assert.deepEqual(host.toasts, []);
+  assert.doesNotMatch(
+    (await openDetail(host, "acme_docs_search")).text,
+    /MCP server/,
+  );
+});
+
+test("a server named like a plugin's namespace gets the plugin's tools unless it is disabled", async () => {
+  const automationTool = {
+    ...pluginTool,
+    id: "automation_create",
+    permission: "automation_create",
+    namespace: "automation",
+  };
+  const answer = (status: string) =>
+    server({
+      async tools() {
+        return { tools: [readTool, automationTool] };
+      },
+      async mcp() {
+        return { data: [{ name: "automation", status: { status } }] };
+      },
+    });
+  // A server that isn't connected may have the tools OpenCode last listed for it.
+  const pending = await start(answer("pending"));
+  await pending.run();
+  assert.deepEqual(
+    list(pending).options.options.map((option) => option.category),
+    ["Other tools", "MCP: automation"],
+  );
+  assert.deepEqual(pending.toasts, []);
+  // A disabled server has none.
+  const disabled = await start(answer("disabled"));
+  await disabled.run();
+  assert.deepEqual(
+    list(disabled).options.options.map((option) => option.category),
+    [undefined, undefined],
+  );
+  assert.deepEqual(
+    disabled.toasts.map((toast) => [toast.variant, toast.message]),
+    [
+      [
+        "info",
+        "OpenCode isn't connected to these MCP servers, so their tools aren't listed: automation (disabled).",
+      ],
+    ],
+  );
+});
+
+test("closing the loading dialog aborts the MCP server read too", async () => {
+  const signals: AbortSignal[] = [];
+  const finishes: ((value: unknown) => void)[] = [];
+  const host = await start(
+    server({
+      mcp: (_input, request) => {
+        if (request.signal !== undefined) {
+          signals.push(request.signal);
+        }
+        return new Promise((resolve) => {
+          finishes.push(resolve);
+        });
+      },
+    }),
+  );
+  const running = host.run();
+  await host.settle();
+  assert.equal(host.dialog()?.kind, "alert");
+  await host.escape();
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].aborted, true);
+  finishes[0]({ data: [{ name: "github", status: { status: "pending" } }] });
+  await running;
+  await host.settle();
+  assert.equal(host.dialog(), undefined);
+  assert.deepEqual(host.toasts, []);
+});
+
+test("when the MCP servers can't be read the tools are listed ungrouped and one toast says why", async () => {
+  const failures: [() => Promise<unknown>, string][] = [
+    [
+      async () => {
+        throw new Error("connection refused");
+      },
+      "connection refused",
+    ],
+    [
+      async () => ({ data: { github: {} } }),
+      "the response wasn't a server list",
+    ],
+  ];
+  for (const [read, reason] of failures) {
+    const host = await start(
+      server({
+        async tools() {
+          return { tools: [githubTool, readTool] };
+        },
+        mcp: read,
+      }),
+    );
+    await host.run();
+    assert.deepEqual(
+      list(host).options.options.map((option) => [
+        option.title,
+        option.category,
+      ]),
+      [
+        ["github_search", undefined],
+        ["read", undefined],
+      ],
+    );
+    assert.deepEqual(
+      host.toasts.map((toast) => [toast.variant, toast.message]),
+      [
+        [
+          "warning",
+          `Could not read OpenCode's MCP servers (${reason}), so MCP tools aren't matched to their servers and servers that aren't connected aren't named.`,
+        ],
+      ],
+    );
+    assert.doesNotMatch(
+      (await openDetail(host, "github_search")).text,
+      /MCP server/,
+    );
+  }
+});
+
 test("a tool whose view crashes while the host renders it returns to the list", async () => {
   const host = await start();
   await host.run();

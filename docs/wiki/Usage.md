@@ -30,7 +30,7 @@ Run `/tools`, or **Browse tools** from the command palette, to list the tools. T
 
 ### In OpenCode
 
-The list has every tool registered for the current project: built-in tools, plugin tools and the tools of connected MCP servers. It isn't narrowed to one model or agent, so it can include tools a given request doesn't get:
+The list has every tool registered for the current project: built-in tools, plugin tools and MCP servers' tools. It isn't narrowed to one model or agent, so it can include tools a given request doesn't get:
 
 - OpenCode offers GPT-5 and later GPT models `patch`, and every other model `edit` and `write`.
 - `websearch` is offered only when a web search provider is set up.
@@ -38,7 +38,11 @@ The list has every tool registered for the current project: built-in tools, plug
 
 The first two say so under the tool's name in its detail. A tool's detail also says when agents with Code Mode call it through `execute` instead of directly, which is how plugin and MCP tools run unless they opt out. It names the agents that get the tool directly instead: those whose rules deny `execute` outright and don't deny the tool itself. A tool that gives Code Mode its own input or description shows those in their own sections. `execute` itself isn't a registered tool, so it isn't listed.
 
-Typing in the list filters by tool name, not by description.
+MCP servers' tools come after the other tools, under a heading for each server, and a tool's detail names its server. The rest are under **Other tools**. OpenCode registers a connected server's tools. While a server is starting, reconnecting or failed, or needs authentication, it keeps the tools it last listed for the server, if any; a disabled server has none. When a configured server isn't connected and has no tools listed, a toast names it and says why: it's still connecting, failed to connect, needs authentication or is disabled. For a failed server the toast shows the first line of OpenCode's error, and `/mcps` shows the rest. Run `/tools` again once a server has connected; a server that has only just connected can take a moment to have its tools listed.
+
+Tool Inspector finds a tool's server by the namespace OpenCode registers the tool under, which is the server's name with every character other than letters, digits, `_` and `-` replaced by `_`. Two servers whose names give the same namespace, such as `acme.docs` and `acme_docs`, can't be told apart unless one is disabled: their tools are under **Other tools**, and while any are listed, the toast names neither server. An MCP server whose name gives a plugin's namespace, such as `opencode` or `automation`, gets that plugin's tools under its heading, and the toast doesn't name it, unless it's disabled.
+
+Typing in the list filters by tool name and heading, so a server's name finds its tools, but not by description.
 
 The tools are read from the OpenCode server the TUI is connected to, so with a remote server they are that server's tools. If OpenCode unloads the project while the browser is open, as it does on a reload and after the project has been idle, the browser closes and a toast says to run `/tools` again.
 
