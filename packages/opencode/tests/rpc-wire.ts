@@ -99,7 +99,7 @@ async function settle(
 }
 
 /**
- * Calls a registered RPC handler as OpenCode 2.4 does (`packages/core/src/rpc.ts` upstream) and
+ * Calls a registered RPC handler as OpenCode 2.6 does (`packages/core/src/rpc.ts` upstream) and
  * settles as its client does. The input and the answer are checked against the method's
  * contract, and the answer crosses as JSON. A declared error rejects with its type, message
  * and data, but only when the contract declares the type and the data fits its schema. Anything

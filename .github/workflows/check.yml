@@ -20,11 +20,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node
         with:
           node-version: '24'
@@ -37,7 +37,7 @@ jobs:
         id: dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Packages keep their own copies where their host pins differ, such as Kilo's OpenTUI.
+          # Packages keep their own copies where the hosts' pins differ, such as OpenTUI.
           path: |
             node_modules
             packages/*/node_modules
@@ -77,11 +77,11 @@ jobs:
       KILO_TEST_VERSION: ${{ matrix.version }}
       OPENCODE_TEST_VERSION: ${{ matrix.version }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node
         with:
           node-version: '24'
@@ -94,7 +94,7 @@ jobs:
         id: dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Packages keep their own copies where their host pins differ, such as Kilo's OpenTUI.
+          # Packages keep their own copies where the hosts' pins differ, such as OpenTUI.
           path: |
             node_modules
             packages/*/node_modules

@@ -6,8 +6,8 @@ There is one package per host, each with the shared core bundled in:
 
 | Host | Package |
 | --- | --- |
-| OpenCode 2.4.3 or newer in 2.4.x | `@lunchbox-labs/opencode-tool-inspector` |
-| Kilo CLI 7.8.x | `@lunchbox-labs/kilo-tool-inspector` |
+| OpenCode 2.6.0 or newer in 2.6.x | `@lunchbox-labs/opencode-tool-inspector` |
+| Kilo CLI 7.9.x | `@lunchbox-labs/kilo-tool-inspector` |
 
 ## User documentation
 

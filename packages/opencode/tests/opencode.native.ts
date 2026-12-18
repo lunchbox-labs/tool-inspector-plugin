@@ -208,7 +208,7 @@ const binary = join(
   "bin",
   windows ? "opencode.exe" : "opencode",
 );
-// OpenCode 2 prints its name before the version, as in "opencode v2.4.3".
+// OpenCode 2 prints its name before the version, as in "opencode v2.6.4".
 const reported = (await run(binary, ["--version"], { env })).trim();
 assert.equal(
   /^opencode v(\d+\.\d+\.\d+)$/.exec(reported)?.[1],

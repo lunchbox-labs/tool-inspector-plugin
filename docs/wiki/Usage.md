@@ -1,8 +1,8 @@
 # Usage
 
-Tool Inspector lists the tools the host has for its agents, from the TUI. It requires Node 22.18+. The OpenCode package requires OpenCode 2.4.3 or newer in 2.4.x, and the Kilo package Kilo CLI 7.8.x, starting at 7.8.27. Browsing works the same in both; which tools are listed and how agent access is worked out differ, as the host sections on this page describe.
+Tool Inspector lists the tools the host has for its agents, from the TUI. It requires Node 22.18+. The OpenCode package requires OpenCode 2.6.0 or newer in 2.6.x, and the Kilo package Kilo CLI 7.9.x, starting at 7.9.0. For OpenCode 2.4.3 or newer in 2.4.x, or Kilo CLI 7.8.27 or newer in 7.8.x, use 1.0.x. Browsing works the same in both; which tools are listed and how agent access is worked out differ, as the host sections on this page describe.
 
-Version 1.0 of the OpenCode package requires OpenCode 2; 0.3.x is the last release for OpenCode 1.
+Versions 1.0 and later of the OpenCode package require OpenCode 2; 0.3.x is the last release for OpenCode 1.
 
 ## Install
 

@@ -75,7 +75,7 @@ Each tool has its `id`, `description`, the `permission` action OpenCode checks f
 
 The OpenCode check installs the OpenCode CLI and the packed package into temporary state, with an isolated home and project, starts a foreground `opencode serve` and calls `/api/rpc/tool-inspector/tools` over HTTP. It asserts that every registered tool is listed with a description, a permission, its Code Mode flag and a converted input, and that `read`, `edit`, `write`, `glob`, `grep` and `shell` have the permission and input fields OpenCode's source declares. That covers what only a real host can show: loading from the `plugins` entry, the host's own `effect` reaching the server part, and the conversion of OpenCode's real tool inputs. `OPENCODE_TEST_VERSION` picks the version as `KILO_TEST_VERSION` does. It needs no model credentials and sends no prompts, and runs on Linux and Windows x64.
 
-The check starts no TUI, so the OpenCode package's TUI part in a real OpenCode 2 TUI is covered only by loading it by hand. Its unit tests run the TUI part against a fake context in `packages/opencode/tests/tui-harness.ts`, which follows the dialog, keymap and event semantics of OpenCode 2.4's source, and `tests/rpc-wire.ts` passes the server part's answers and errors on as OpenCode's RPC does, checking each against the contract with the codec OpenCode builds from its JSON Schema. 
+The check starts no TUI, so the OpenCode package's TUI part in a real OpenCode 2 TUI is covered only by loading it by hand. Its unit tests run the TUI part against a fake context in `packages/opencode/tests/tui-harness.ts`, which follows the dialog, keymap and event semantics of OpenCode 2.6's source, and `tests/rpc-wire.ts` passes the server part's answers and errors on as OpenCode's RPC does, checking each against the contract with the codec OpenCode builds from its JSON Schema. 
 
 `KILO_TEST_VERSION` picks the Kilo CLI version: `floor` (the default), `latest-compatible` (the newest in the supported range) or an exact version. Set `KILO_BIN` to reuse an existing binary; its version is checked. The Kilo check installs the CLI and the packed package in temporary state and uses a loopback-only model fixture without sending prompts or running tools. It runs on Linux x64, under `script` from util-linux, and Windows x64, under a ConPTY from `node-pty`, which it installs beside the CLI.
 
@@ -87,8 +87,8 @@ Each host package keeps its supported range and floor in its tests folder: [pack
 
 | Host | Host dev dependencies | `@opentui/*` | `solid-js` | `effect` |
 | --- | --- | --- | --- | --- |
-| OpenCode 2.4.x | `@opencode/plugin`, `@opencode/client`, `@opencode/theme` 2.4.3 | 0.9.9 | 1.9.17 | 4.1.0 |
-| Kilo CLI 7.8.x | `@kilocode/plugin`, `@kilocode/sdk` 7.8.40 | 0.5.11 | 1.9.12 | none |
+| OpenCode 2.6.x | `@opencode/plugin`, `@opencode/client`, `@opencode/theme` 2.6.4 | 0.9.18 | 1.9.17 | 4.1.0 |
+| Kilo CLI 7.9.x | `@kilocode/plugin`, `@kilocode/sdk` 7.9.0 | 0.5.11 | 1.9.12 | none |
 
 Each host's own dev dependencies share one exact version inside its range. Its `@opentui/*` and `solid-js` dev dependencies stay on the versions the host bundles, because the host maps a plugin's imports of them to its own copies, and the OpenCode package's `effect` stays on the version `@opencode/plugin` depends on, for the same reason. Each package's baseline test enforces its pins against the lockfile, so update them only together with the supported range. Core has no dev dependencies, since it imports no package. No host runtime engine restriction is declared.
 
