@@ -55,7 +55,7 @@ test("SDK and plugin build dependencies share one exact version within the suppo
 });
 
 test("TUI dev dependencies match the copies every supported Kilo host loads", () => {
-  // Kilo 7.8 maps a plugin's @opentui/* and solid-js imports to its own
+  // Kilo 7.9 maps a plugin's @opentui/* and solid-js imports to its own
   // bundled copies (@opentui 0.5.11 and solid-js 1.9.12). Building
   // against newer releases would let code use APIs no supported host provides.
   // solid-js stays at 1.9.12, the exact peer of @opentui 0.5.11.

@@ -87,8 +87,8 @@ Each host package keeps its supported range and floor in its tests folder: [pack
 
 | Host | Host dev dependencies | `@opentui/*` | `solid-js` | `effect` |
 | --- | --- | --- | --- | --- |
-| OpenCode 2.4.x | `@opencode/plugin`, `@opencode/client`, `@opencode/theme` 2.4.3 | 0.9.9 | 1.9.17 | 4.1.0 |
-| Kilo CLI 7.8.x | `@kilocode/plugin`, `@kilocode/sdk` 7.8.40 | 0.5.11 | 1.9.12 | none |
+| OpenCode 2.6.x | `@opencode/plugin`, `@opencode/client`, `@opencode/theme` 2.6.4 | 0.9.18 | 1.9.17 | 4.1.0 |
+| Kilo CLI 7.9.x | `@kilocode/plugin`, `@kilocode/sdk` 7.9.0 | 0.5.11 | 1.9.12 | none |
 
 Each host's own dev dependencies share one exact version inside its range. Its `@opentui/*` and `solid-js` dev dependencies stay on the versions the host bundles, because the host maps a plugin's imports of them to its own copies, and the OpenCode package's `effect` stays on the version `@opencode/plugin` depends on, for the same reason. Each package's baseline test enforces its pins against the lockfile, so update them only together with the supported range. Core has no dev dependencies, since it imports no package. No host runtime engine restriction is declared.
 

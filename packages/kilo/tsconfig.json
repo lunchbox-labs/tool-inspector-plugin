@@ -1,15 +1,27 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    // Kilo bundles OpenTUI 0.5.11, which npm installs under this package. The hoisted
-    // @kilocode/plugin would otherwise read the root's older copy, which its peer dependencies hoist.
+    // Kilo bundles OpenTUI 0.5.11. npm installs that copy under this package when another
+    // OpenTUI is hoisted to the root, and at the root otherwise. Each path takes this package's
+    // copy first, then the hoisted one, the copy the baseline test checks, so the hoisted
+    // @kilocode/plugin can't read another host's OpenTUI from the root.
     "paths": {
-      "@opentui/core": ["./node_modules/@opentui/core"],
-      "@opentui/keymap": ["./node_modules/@opentui/keymap"],
-      "@opentui/keymap/extras": [
-        "./node_modules/@opentui/keymap/src/extras/index.d.ts"
+      "@opentui/core": [
+        "./node_modules/@opentui/core",
+        "../../node_modules/@opentui/core"
       ],
-      "@opentui/solid": ["./node_modules/@opentui/solid"]
+      "@opentui/keymap": [
+        "./node_modules/@opentui/keymap",
+        "../../node_modules/@opentui/keymap"
+      ],
+      "@opentui/keymap/extras": [
+        "./node_modules/@opentui/keymap/src/extras/index.d.ts",
+        "../../node_modules/@opentui/keymap/src/extras/index.d.ts"
+      ],
+      "@opentui/solid": [
+        "./node_modules/@opentui/solid",
+        "../../node_modules/@opentui/solid"
+      ]
     }
   },
   "include": ["src/**/*.ts", "tests/**/*.ts", "tsdown.config.ts"]

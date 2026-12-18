@@ -63,13 +63,13 @@ test("OpenCode build dependencies share one exact version within the supported h
 });
 
 test("runtime build dependencies match the copies the supported OpenCode host loads", () => {
-  // OpenCode 2.4.x maps a plugin's @opentui/* and solid-js imports to its own
-  // copies (@opentui 0.9.9 and solid-js 1.9.17), and its effect import to the
+  // OpenCode 2.6.x maps a plugin's @opentui/* and solid-js imports to its own
+  // copies (@opentui 0.9.18 and solid-js 1.9.17), and its effect import to the
   // one @opencode/plugin depends on. Building against newer releases would let
   // code use APIs no supported host provides.
   for (const name of ["@opentui/core", "@opentui/keymap", "@opentui/solid"]) {
-    assert.equal(manifest.devDependencies[name], "0.9.9", name);
-    assert.equal(resolved(name).version, "0.9.9", name);
+    assert.equal(manifest.devDependencies[name], "0.9.18", name);
+    assert.equal(resolved(name).version, "0.9.18", name);
   }
   assert.equal(manifest.devDependencies["solid-js"], "1.9.17");
   assert.equal(resolved("solid-js").version, "1.9.17");
