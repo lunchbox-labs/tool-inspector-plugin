@@ -573,6 +573,43 @@ test("agent summaries omit secondary mode access while preserving resolved restr
   assert.doesNotMatch(text, /primary|subagent/);
 });
 
+test("a subagent gets task only when subagent_depth allows nested subagents", async () => {
+  const taskTool = {
+    id: "task",
+    description: "Launch a subagent.",
+    parameters: { type: "object", properties: {} },
+  };
+  const cases: [Record<string, unknown>, string][] = [
+    [{}, "Deny"],
+    [{ subagent_depth: 2 }, "Allow"],
+    [{ subagent_depth: "2" }, "Unknown"],
+  ];
+  for (const [config, access] of cases) {
+    const sdk = client({
+      async list() {
+        return { data: [readTool, taskTool] };
+      },
+    });
+    sdk.app.agents = async () => ({
+      data: [
+        {
+          name: "docs",
+          mode: "subagent",
+          permission: [
+            allowAll,
+            { permission: "task", pattern: "*", action: "allow" },
+          ],
+        },
+      ],
+    });
+    const host = await start(sdk, {
+      config: { model: "openai/gpt-5", ...config },
+    });
+    const text = await openDetail(host, "task");
+    assert.match(text, new RegExp(`docs {2}${access}\n`));
+  }
+});
+
 test("an agents response that isn't a list or is an error leaves agents out with a toast", async () => {
   for (const response of [
     { data: { agents: [] } },

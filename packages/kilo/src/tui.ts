@@ -172,6 +172,14 @@ function primaryTools(api: TuiPluginApi): unknown {
   }
 }
 
+function subagentDepth(api: TuiPluginApi): unknown {
+  try {
+    return api.state.config.subagent_depth;
+  } catch {
+    return undefined;
+  }
+}
+
 function accessByTool(
   api: TuiPluginApi,
   tools: readonly BrowsableTool[],
@@ -181,9 +189,11 @@ function accessByTool(
     tools.map((tool) => tool.id),
     agents,
     {
-      // The module reads both options defensively and reports unreadable ones as unknown.
+      // The module reads the options defensively and reports unreadable ones as unknown.
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- validated in resolveToolAgentAccess.
       primaryTools: primaryTools(api) as readonly string[] | undefined,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- validated in resolveToolAgentAccess.
+      subagentDepth: subagentDepth(api) as number | undefined,
       sessionPermission: sessionPermission(api),
     },
   );

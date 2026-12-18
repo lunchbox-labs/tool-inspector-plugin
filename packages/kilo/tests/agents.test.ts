@@ -160,7 +160,7 @@ test("a tool no rule mentions asks first", () => {
   assert.equal(bare.access, "ask");
 });
 
-test("subagents lose todowrite, task and primary tools unless they allow them themselves", () => {
+test("subagents lose question, suggest, primary tools and task, and todowrite unless they name it", () => {
   const agents = [
     { name: "reviewer", mode: "subagent", permission: defaults },
     {
@@ -170,25 +170,76 @@ test("subagents lose todowrite, task and primary tools unless they allow them th
         ...defaults,
         rule("todowrite", "allow"),
         rule("task", "ask"),
+        rule("question", "allow"),
+        rule("suggest", "allow"),
       ],
     },
   ];
-  const result = resolveToolAgentAccess(
-    ["todowrite", "task", "skill", "read"],
-    agents,
-    { primaryTools: ["skill"] },
+  const table = (options: Parameters<typeof resolveToolAgentAccess>[2]) =>
+    resolveToolAgentAccess(
+      ["todowrite", "task", "question", "suggest", "skill", "read"],
+      agents,
+      options,
+    ).map((entry) => [
+      entry.tool,
+      entry.agents.map(
+        (agent) =>
+          `${agent.agent}:${agent.access}${agent.offeredToModel === false ? ", not offered" : ""}`,
+      ),
+    ]);
+  const notOffered = [
+    "reviewer:deny, not offered",
+    "planner:deny, not offered",
+  ];
+  assert.deepEqual(table({ primaryTools: ["skill"] }), [
+    ["todowrite", ["reviewer:deny, not offered", "planner:allow"]],
+    ["task", notOffered],
+    ["question", notOffered],
+    ["suggest", notOffered],
+    ["skill", notOffered],
+    ["read", ["reviewer:allow", "planner:allow"]],
+  ]);
+  // Only a depth limit of two or more lets a subagent that names task start subagents.
+  assert.deepEqual(table({ primaryTools: ["skill"], subagentDepth: 2 })[1], [
+    "task",
+    ["reviewer:deny, not offered", "planner:ask"],
+  ]);
+  // At a depth limit of 0 no subagent starts, so none can use any tool.
+  for (const [, access] of table({ primaryTools: [], subagentDepth: 0 })) {
+    assert.deepEqual(access, notOffered);
+  }
+});
+
+test("a primary tool the agent's own rules name is still turned off", () => {
+  const { planner } = accessFor(
+    "todowrite",
+    [
+      {
+        name: "planner",
+        mode: "subagent",
+        permission: [rule("*", "allow"), rule("todowrite", "allow")],
+      },
+    ],
+    { primaryTools: ["todowrite"] },
+  );
+  assert.deepEqual([planner.access, planner.offeredToModel], ["deny", false]);
+});
+
+test("turning a tool off replaces only the session rules named exactly for it", () => {
+  const { planner } = accessFor(
+    "todowrite",
+    [
+      {
+        name: "planner",
+        mode: "subagent",
+        permission: [rule("*", "allow"), rule("todowrite", "allow")],
+      },
+    ],
+    { sessionPermission: [rule("t*", "deny", "x")], primaryTools: ["task"] },
   );
   assert.deepEqual(
-    result.map((entry) => [
-      entry.tool,
-      entry.agents.map((agent) => `${agent.agent}:${agent.access}`),
-    ]),
-    [
-      ["todowrite", ["reviewer:deny", "planner:allow"]],
-      ["task", ["reviewer:deny", "planner:ask"]],
-      ["skill", ["reviewer:deny", "planner:deny"]],
-      ["read", ["reviewer:allow", "planner:allow"]],
-    ],
+    [planner.access, planner.exceptions, planner.offeredToModel],
+    ["allow", [{ pattern: "x", access: "deny" }], true],
   );
 });
 
@@ -238,13 +289,58 @@ test("the session's rules apply after the agent's own, and subagents keep only i
   assert.equal(todo.helper.whenSubagent?.access, "deny");
 });
 
-test("a subagent's primary tool deny isn't repeated when the session already has it", () => {
+test("a tool a subagent's first prompt turns off is denied whatever the session's later rules", () => {
   const { reviewer } = accessFor(
     "bash",
     [{ name: "reviewer", mode: "subagent", permission: [rule("*", "allow")] }],
     {
       sessionPermission: [rule("bash", "deny"), rule("bash", "deny", "rm *")],
       primaryTools: ["bash"],
+    },
+  );
+  assert.deepEqual(
+    [reviewer.access, reviewer.exceptions, reviewer.offeredToModel],
+    ["deny", [], false],
+  );
+});
+
+test("primary tools checked under another permission are turned off by their own names", () => {
+  const agents = [
+    { name: "reviewer", mode: "subagent", permission: [rule("*", "allow")] },
+  ];
+  const result = resolveToolAgentAccess(
+    ["write", "apply_patch", "edit", "read_mcp_resource", "read"],
+    agents,
+    { primaryTools: ["write", "apply_patch", "read_mcp_resource"] },
+  );
+  assert.deepEqual(
+    result.map((entry) => [
+      entry.tool,
+      entry.agents[0]?.access,
+      entry.agents[0]?.offeredToModel,
+    ]),
+    [
+      ["write", "deny", false],
+      ["apply_patch", "deny", false],
+      ["edit", "allow", true],
+      ["read_mcp_resource", "deny", false],
+      ["read", "allow", true],
+    ],
+  );
+});
+
+test("a subagent's deny that the session already has isn't repeated", () => {
+  // Kilo drops the task tool's own deny as a repeat, so the session's narrower deny stays last.
+  const { reviewer } = accessFor(
+    "task",
+    [{ name: "reviewer", mode: "subagent", permission: [rule("*", "allow")] }],
+    {
+      sessionPermission: [
+        rule("task", "deny"),
+        rule("task", "deny", "explore"),
+      ],
+      primaryTools: [],
+      subagentDepth: 2,
     },
   );
   assert.deepEqual([reviewer.access, reviewer.offeredToModel], ["deny", true]);
@@ -358,6 +454,12 @@ test("unreadable rules or settings report unknown instead of throwing", () => {
   const access = accessFor("read", agents, {
     primaryTools: "skill" as unknown as string[],
   });
+  for (const subagentDepth of [-1, 1.5, "2"]) {
+    const { sub } = accessFor("read", agents.slice(-1), {
+      subagentDepth: subagentDepth as number,
+    });
+    assert.equal(sub.access, "unknown");
+  }
   assert.equal(access.missing.access, "unknown");
   assert.equal(access.malformed.access, "unknown");
   assert.deepEqual(
