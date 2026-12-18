@@ -40,8 +40,9 @@ export interface ToolAgentAccessOptions {
   /** `experimental.primary_tools` from the host config: tools denied to agents running as subagents. */
   readonly primaryTools?: readonly string[];
   /**
-   * `subagent_depth` from the host config, 1 when unset: how many levels of subagents may run. A
-   * subagent the current session starts may use `task` only when this is at least 2.
+   * `subagent_depth` from the host config, 1 when unset: how many levels of subagents may run. At 0
+   * the host starts no subagents, and a subagent the top-level session starts may use `task` only
+   * when this is at least 2.
    */
   readonly subagentDepth?: number;
   /**
@@ -172,7 +173,7 @@ interface SubagentSetup {
 }
 
 /**
- * Mirrors how the host's task tool sets up a subagent that the current session starts: the rules
+ * Mirrors how the host's task tool sets up a subagent that the top-level session starts: the rules
  * it gives the subagent's session, and the tools the subagent's first prompt turns off, which the
  * host doesn't offer to the model. The host also passes on some denies of the agent that starts
  * the subagent; those depend on that agent and aren't included.
@@ -221,7 +222,7 @@ interface Settings {
   readonly subagentDepth: number | undefined;
 }
 
-const turnedOff: Pick<
+const neverOffered: Pick<
   AgentToolAccess,
   "access" | "exceptions" | "offeredToModel"
 > = {
@@ -259,6 +260,10 @@ function agentAccess(
     ) {
       return unknownDecision;
     }
+    // At a depth limit of 0 the host's task tool starts no subagents.
+    if (subagentDepth < 1) {
+      return neverOffered;
+    }
     const setup = subagentSetup(
       agentRules,
       sessionRules,
@@ -266,7 +271,7 @@ function agentAccess(
       subagentDepth,
     );
     return setup.toolsOff.has(tool)
-      ? turnedOff
+      ? neverOffered
       : decide(permission, [...agentRules, ...setup.sessionRules], offered);
   };
   switch (mode) {

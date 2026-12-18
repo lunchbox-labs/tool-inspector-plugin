@@ -160,7 +160,7 @@ test("a tool no rule mentions asks first", () => {
   assert.equal(bare.access, "ask");
 });
 
-test("subagents lose question, suggest and primary tools, and todowrite and task unless they name them", () => {
+test("subagents lose question, suggest, primary tools and task, and todowrite unless they name it", () => {
   const agents = [
     { name: "reviewer", mode: "subagent", permission: defaults },
     {
@@ -199,11 +199,48 @@ test("subagents lose question, suggest and primary tools, and todowrite and task
     ["skill", notOffered],
     ["read", ["reviewer:allow", "planner:allow"]],
   ]);
-  // Only a depth limit of two or more lets a subagent start subagents.
+  // Only a depth limit of two or more lets a subagent that names task start subagents.
   assert.deepEqual(table({ primaryTools: ["skill"], subagentDepth: 2 })[1], [
     "task",
     ["reviewer:deny, not offered", "planner:ask"],
   ]);
+  // At a depth limit of 0 no subagent starts, so none can use any tool.
+  for (const [, access] of table({ primaryTools: [], subagentDepth: 0 })) {
+    assert.deepEqual(access, notOffered);
+  }
+});
+
+test("a primary tool the agent's own rules name is still turned off", () => {
+  const { planner } = accessFor(
+    "todowrite",
+    [
+      {
+        name: "planner",
+        mode: "subagent",
+        permission: [rule("*", "allow"), rule("todowrite", "allow")],
+      },
+    ],
+    { primaryTools: ["todowrite"] },
+  );
+  assert.deepEqual([planner.access, planner.offeredToModel], ["deny", false]);
+});
+
+test("turning a tool off replaces only the session rules named exactly for it", () => {
+  const { planner } = accessFor(
+    "todowrite",
+    [
+      {
+        name: "planner",
+        mode: "subagent",
+        permission: [rule("*", "allow"), rule("todowrite", "allow")],
+      },
+    ],
+    { sessionPermission: [rule("t*", "deny", "x")], primaryTools: ["task"] },
+  );
+  assert.deepEqual(
+    [planner.access, planner.exceptions, planner.offeredToModel],
+    ["allow", [{ pattern: "x", access: "deny" }], true],
+  );
 });
 
 test("agents that run both ways report subagent access only where it differs", () => {
@@ -267,13 +304,15 @@ test("a tool a subagent's first prompt turns off is denied whatever the session'
   );
 });
 
-test("a primary tool checked under another permission is turned off by its own name", () => {
+test("primary tools checked under another permission are turned off by their own names", () => {
   const agents = [
     { name: "reviewer", mode: "subagent", permission: [rule("*", "allow")] },
   ];
-  const result = resolveToolAgentAccess(["write", "edit"], agents, {
-    primaryTools: ["write"],
-  });
+  const result = resolveToolAgentAccess(
+    ["write", "apply_patch", "edit", "read_mcp_resource", "read"],
+    agents,
+    { primaryTools: ["write", "apply_patch", "read_mcp_resource"] },
+  );
   assert.deepEqual(
     result.map((entry) => [
       entry.tool,
@@ -282,7 +321,10 @@ test("a primary tool checked under another permission is turned off by its own n
     ]),
     [
       ["write", "deny", false],
+      ["apply_patch", "deny", false],
       ["edit", "allow", true],
+      ["read_mcp_resource", "deny", false],
+      ["read", "allow", true],
     ],
   );
 });
