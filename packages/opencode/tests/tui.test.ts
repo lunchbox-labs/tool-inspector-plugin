@@ -984,9 +984,9 @@ test("MCP tools are listed under their server after the other tools, and a tool'
     [
       // While some tools are a server's, the others have a heading too, so that a filtered list,
       // which the host orders by match, can't show them under a server's heading.
-      ["opencode_publish", "Built-in and plugin tools"],
-      ["read", "Built-in and plugin tools"],
-      ["shell", "Built-in and plugin tools"],
+      ["opencode_publish", "Other tools"],
+      ["read", "Other tools"],
+      ["shell", "Other tools"],
       ["github_search", "MCP: github"],
       ["linear_create_issue", "MCP: linear"],
     ],
@@ -1118,7 +1118,7 @@ test("a server that isn't connected but still has the tools OpenCode last listed
   await host.run();
   assert.deepEqual(
     list(host).options.options.map((option) => option.category),
-    ["Built-in and plugin tools", "MCP: github"],
+    ["Other tools", "MCP: github"],
   );
   assert.deepEqual(host.toasts, []);
 });
@@ -1212,7 +1212,7 @@ test("a server named like a plugin's namespace gets the plugin's tools unless it
   await pending.run();
   assert.deepEqual(
     list(pending).options.options.map((option) => option.category),
-    ["Built-in and plugin tools", "MCP: automation"],
+    ["Other tools", "MCP: automation"],
   );
   assert.deepEqual(pending.toasts, []);
   // A disabled server has none.

@@ -36,12 +36,13 @@ type DetailRenderer = Awaited<ReturnType<typeof createDetailView>>;
 
 const toastTitle = "Tool Inspector";
 /**
- * The heading of the tools that aren't any MCP server's, while some are. The host's select orders
+ * The heading of the tools not matched to an MCP server, while some are: built-in and plugin
+ * tools, and MCP tools whose server can't be told apart. The host's select orders
  * a filtered list's groups by their best match and shows no heading for options without one, so
  * without it they would read as the MCP server's above them (upstream
  * `packages/tui/src/ui/dialog-select.tsx`).
  */
-const otherToolsCategory = "Built-in and plugin tools";
+const otherToolsCategory = "Other tools";
 /** How much of a server's error the toast shows; OpenCode's `/mcps` shows all of it. */
 const errorLength = 80;
 /** The input mode the host is in while any dialog is open. */
