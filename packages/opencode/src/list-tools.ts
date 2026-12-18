@@ -65,6 +65,7 @@ export async function listTools(
     const options: unknown = tool.options;
     const permission = field(options, "permission");
     const codeMode = field(options, "codemode");
+    const namespace = field(options, "namespace");
     const input = await inputJsonSchema(tool.input, once);
     // Code Mode can present a tool with an input and a description of its own.
     const codeModeInput: unknown = field(codeMode, "input");
@@ -91,6 +92,9 @@ export async function listTools(
           : { codeModeInput: override.schema }),
       ...(typeof codeModeDescription === "string"
         ? { codeModeDescription }
+        : {}),
+      ...(typeof namespace === "string" && namespace !== ""
+        ? { namespace }
         : {}),
     });
   }

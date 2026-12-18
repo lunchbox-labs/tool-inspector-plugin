@@ -86,6 +86,8 @@ export interface Server {
   tools?: (input: unknown, options: RequestOptions) => Promise<unknown>;
   /** The host's agent list. */
   agents?: (input: unknown, options: RequestOptions) => Promise<unknown>;
+  /** The host's MCP server list. */
+  mcp?: (input: unknown, options: RequestOptions) => Promise<unknown>;
 }
 
 interface RequestOptions {
@@ -286,6 +288,12 @@ export async function fakeHost(
           server.agents === undefined
             ? Promise.resolve({ data: [] })
             : server.agents(input, request),
+      },
+      mcp: {
+        list: (input: unknown, request: RequestOptions) =>
+          server.mcp === undefined
+            ? Promise.resolve({ data: [] })
+            : server.mcp(input, request),
       },
     },
     data: {

@@ -1,6 +1,7 @@
 // The native check of the OpenCode package's server part: a real OpenCode server loads the packed
 // package from one `plugins` entry and answers the tool-inspector RPC over HTTP with its own
-// tools. It starts no TUI, so the TUI part has no native check, and it sends no prompts.
+// tools and a local MCP server's. It starts no TUI, so the TUI part has no native check, and it
+// sends no prompts.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -75,6 +76,17 @@ const expected: Record<
     properties: ["command", "workdir"],
     required: ["command"],
   },
+};
+
+/**
+ * A local MCP server, named with a character OpenCode replaces in the namespace it registers the
+ * server's tools under. The TUI part matches that namespace to the server's name.
+ */
+const mcpServer = {
+  name: "native.check",
+  namespace: "native_check",
+  tool: "native_check_echo",
+  script: fileURLToPath(new URL("./mcp-stdio-server.mjs", import.meta.url)),
 };
 
 const packageDirectory = fileURLToPath(new URL("../", import.meta.url));
@@ -252,7 +264,18 @@ const plugin = join(
 );
 await writeFile(
   join(root, "config", "opencode", "opencode.jsonc"),
-  JSON.stringify({ plugins: [plugin] }),
+  JSON.stringify({
+    plugins: [plugin],
+    mcp: {
+      servers: {
+        [mcpServer.name]: {
+          type: "local",
+          command: [process.execPath, mcpServer.script],
+          protocol: "legacy",
+        },
+      },
+    },
+  }),
 );
 
 let logs = "";
@@ -306,24 +329,43 @@ async function stop(): Promise<void> {
   }
 }
 
+const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+const locationQuery = new URLSearchParams({
+  "location[directory]": project,
+}).toString();
+
 /** The server part's `tools` method through the host's HTTP route for plugin RPCs. */
 async function callTools(base: string): Promise<{
   ok: boolean;
   text: string;
 }> {
   const response = await fetch(
-    `${base}/api/rpc/tool-inspector/tools?${new URLSearchParams({ "location[directory]": project }).toString()}`,
+    `${base}/api/rpc/tool-inspector/tools?${locationQuery}`,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
+        Authorization: authorization,
       },
       body: JSON.stringify({ input: {} }),
       signal: AbortSignal.timeout(60_000),
     },
   );
   return { ok: response.ok, text: await response.text() };
+}
+
+/** The host's MCP server list, which the TUI part reads with `client.mcp.list()`. */
+async function listServers(base: string): Promise<unknown> {
+  const response = await fetch(`${base}/api/mcp?${locationQuery}`, {
+    headers: { Authorization: authorization },
+    signal: AbortSignal.timeout(60_000),
+  });
+  const text = await response.text();
+  assert.ok(
+    response.ok,
+    `GET /api/mcp answered ${String(response.status)}: ${text}`,
+  );
+  return JSON.parse(text);
 }
 
 /** The tools of an answer, by id, or nothing while the answer isn't a tool list. */
@@ -367,12 +409,16 @@ try {
       text: String(error),
     }));
     tools = toolsById(answer.ok ? answer.text : "");
-    if (Object.keys(expected).every((id) => tools.has(id))) {
+    if (
+      [...Object.keys(expected), mcpServer.tool].every((id) => tools.has(id))
+    ) {
       break;
     }
     await delay(200);
   }
-  const missing = Object.keys(expected).filter((id) => !tools.has(id));
+  const missing = [...Object.keys(expected), mcpServer.tool].filter(
+    (id) => !tools.has(id),
+  );
   assert.deepEqual(
     missing,
     [],
@@ -436,8 +482,42 @@ try {
     }
   }
 
+  // The MCP server's tool carries the namespace that the host's server list lets the TUI part
+  // match to the server.
+  const echo = tools.get(mcpServer.tool);
+  assert.ok(echo !== undefined);
+  assert.equal(
+    echo.namespace,
+    mcpServer.namespace,
+    `${mcpServer.tool}: namespace`,
+  );
+  assert.equal(
+    echo.permission,
+    mcpServer.tool,
+    `${mcpServer.tool}: permission`,
+  );
+  assert.equal(echo.description, "Returns its text.");
+  assert.deepEqual(echo.input, {
+    type: "object",
+    properties: { text: { type: "string" } },
+    required: ["text"],
+  });
+  const servers: unknown = await listServers(base);
+  const data = isRecord(servers) ? servers.data : undefined;
+  assert.ok(Array.isArray(data), `GET /api/mcp: ${JSON.stringify(servers)}`);
+  const entries: readonly unknown[] = data;
+  const listed = entries.find(
+    (server: unknown) => isRecord(server) && server.name === mcpServer.name,
+  );
+  assert.ok(isRecord(listed), `GET /api/mcp: ${JSON.stringify(servers)}`);
+  assert.deepEqual(
+    listed.status,
+    { status: "connected" },
+    `GET /api/mcp: ${JSON.stringify(listed)}`,
+  );
+
   console.log(
-    `PASS OpenCode ${version}: the server part listed ${String(tools.size)} tools over its RPC, with ${Object.keys(expected).join(", ")} as OpenCode declares them.`,
+    `PASS OpenCode ${version}: the server part listed ${String(tools.size)} tools over its RPC, with ${Object.keys(expected).join(", ")} as OpenCode declares them and ${mcpServer.tool} under the ${mcpServer.name} MCP server.`,
   );
 } finally {
   await stop();

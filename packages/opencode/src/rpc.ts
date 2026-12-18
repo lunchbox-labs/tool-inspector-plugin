@@ -28,6 +28,7 @@ export const toolInspectorRpc = {
                 codeModeInput: {},
                 codeModeInputError: { type: "string" },
                 codeModeDescription: { type: "string" },
+                namespace: { type: "string" },
               },
               required: ["id", "description", "permission", "codeMode"],
             },
@@ -63,6 +64,8 @@ export interface ListedTool {
   readonly codeModeInputError?: string;
   /** The description Code Mode presents instead, for a tool that declares one. */
   readonly codeModeDescription?: string;
+  /** The namespace the tool is registered under, which for an MCP tool is its server's normalized name. */
+  readonly namespace?: string;
 }
 
 export interface ToolsOutput {
@@ -106,6 +109,9 @@ export function listedTools(output: unknown): ListedTool[] | undefined {
         : {}),
       ...(typeof item.codeModeDescription === "string"
         ? { codeModeDescription: item.codeModeDescription }
+        : {}),
+      ...(typeof item.namespace === "string" && item.namespace !== ""
+        ? { namespace: item.namespace }
         : {}),
     });
   }
