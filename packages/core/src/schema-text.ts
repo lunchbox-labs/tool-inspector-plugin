@@ -223,7 +223,7 @@ const definitionSections = ["#/$defs/", "#/definitions/"];
 
 /**
  * The schema a local reference names, and the reference as the schema spells it. Hosts with the
- * OpenCode 1 plugin API, such as Kilo 7.8, rename zod's `$defs` to `definitions` without
+ * OpenCode 1 plugin API, such as Kilo 7.9, rename zod's `$defs` to `definitions` without
  * rewriting the references to them, so a miss under either name is retried under the other.
  */
 function referenceTarget(

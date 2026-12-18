@@ -12,10 +12,9 @@ const rule = (action: string, effect: PermissionAction, resource = "*") => ({
   effect,
 });
 
-// The rules OpenCode 2.4 starts every agent with.
+// The rules OpenCode 2.6 starts every agent with.
 const defaults = [
   rule("*", "allow"),
-  rule("skill", "ask", "*@sha256:*"),
   rule("read", "ask", "*.env"),
   rule("read", "ask", "*.env.*"),
   rule("read", "allow", "*.env.example"),

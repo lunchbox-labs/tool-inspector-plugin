@@ -1,6 +1,6 @@
 /**
  * Works out which agents may use each tool, following the permission rules
- * Kilo 7.8 applies when it offers tools to a model and when a tool asks for
+ * Kilo 7.9 applies when it offers tools to a model and when a tool asks for
  * permission.
  *
  * Pass the agents from `client.app.agents()` and either the items of
