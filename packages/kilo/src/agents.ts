@@ -40,6 +40,11 @@ export interface ToolAgentAccessOptions {
   /** `experimental.primary_tools` from the host config: tools denied to agents running as subagents. */
   readonly primaryTools?: readonly string[];
   /**
+   * `subagent_depth` from the host config, 1 when unset: how many levels of subagents may run. A
+   * subagent the current session starts may use `task` only when this is at least 2.
+   */
+  readonly subagentDepth?: number;
+  /**
    * The permission ruleset of the session the agents would run in, which the host applies after the
    * agent's rules. Pass a top-level session's ruleset: when it spawns a subagent, the host copies only
    * its deny and `external_directory` rules into the subagent's session.
@@ -100,6 +105,15 @@ function readStringList(value: unknown): string[] | undefined {
   return strings;
 }
 
+function readDepth(value: unknown): number | undefined {
+  if (value === undefined) {
+    return 1;
+  }
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
 function readItems(value: unknown): unknown[] {
   return Array.isArray(value) ? (value as unknown[]) : [];
 }
@@ -137,41 +151,90 @@ function denyAll(permission: string): PermissionRuleInput {
   return { permission, pattern: "*", action: "deny" };
 }
 
-// Mirrors the session rules the host's task tool gives a subagent.
-function subagentSessionRules(
+/** Drops repeated rules, keeping the first, as the host does when it builds a subagent's rules. */
+function withoutRepeats(
+  rules: readonly PermissionRuleInput[],
+): PermissionRuleInput[] {
+  const seen = new Set<string>();
+  return rules.filter((rule) => {
+    const key = `${rule.permission}\0${rule.pattern}\0${rule.action}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
+interface SubagentSetup {
+  readonly sessionRules: readonly PermissionRuleInput[];
+  readonly toolsOff: ReadonlySet<string>;
+}
+
+/**
+ * Mirrors how the host's task tool sets up a subagent that the current session starts: the rules
+ * it gives the subagent's session, and the tools the subagent's first prompt turns off, which the
+ * host doesn't offer to the model. The host also passes on some denies of the agent that starts
+ * the subagent; those depend on that agent and aren't included.
+ */
+function subagentSetup(
   agentRules: readonly PermissionRuleInput[],
   parentSessionRules: readonly PermissionRuleInput[],
   primaryTools: readonly string[],
-): PermissionRuleInput[] {
+  subagentDepth: number,
+): SubagentSetup {
   const namesPermission = (permission: string) =>
     agentRules.some((rule) => rule.permission === permission);
-  const inherited = [
+  // The subagent runs one level down, so it may start subagents only if the limit allows two levels.
+  const canTask = 1 < subagentDepth;
+  const created = withoutRepeats([
     ...parentSessionRules.filter(
       (rule) =>
         rule.action === "deny" || rule.permission === "external_directory",
     ),
-    ...["todowrite", "task"]
-      .filter((permission) => !namesPermission(permission))
-      .map(denyAll),
-  ];
-  const isInherited = (deny: PermissionRuleInput) =>
-    inherited.some(
-      (rule) =>
-        rule.permission === deny.permission &&
-        rule.pattern === deny.pattern &&
-        rule.action === deny.action,
-    );
-  return [
-    ...inherited,
-    ...primaryTools.map(denyAll).filter((deny) => !isInherited(deny)),
-  ];
+    ...(namesPermission("todowrite") ? [] : [denyAll("todowrite")]),
+    ...(namesPermission("task") ? [] : [denyAll("task")]),
+    ...primaryTools.map(denyAll),
+    ...(canTask ? [] : [denyAll("task")]),
+    denyAll("question"),
+    denyAll("suggest"),
+  ]);
+  // Turning a tool off replaces the session's rules for its name with a deny of every input.
+  const toolsOff = new Set([
+    "question",
+    ...(namesPermission("todowrite") ? [] : ["todowrite"]),
+    ...(canTask ? [] : ["task"]),
+    ...primaryTools,
+  ]);
+  return {
+    sessionRules: [
+      ...created.filter((rule) => !toolsOff.has(rule.permission)),
+      ...[...toolsOff].map(denyAll),
+    ],
+    toolsOff,
+  };
 }
+
+interface Settings {
+  readonly sessionRules: readonly PermissionRuleInput[] | undefined;
+  readonly primaryTools: readonly string[] | undefined;
+  readonly subagentDepth: number | undefined;
+}
+
+const turnedOff: Pick<
+  AgentToolAccess,
+  "access" | "exceptions" | "offeredToModel"
+> = {
+  access: "deny",
+  exceptions: [],
+  offeredToModel: false,
+};
 
 function agentAccess(
   agent: AgentInput,
+  tool: string,
   permission: string,
-  sessionRules: readonly PermissionRuleInput[] | undefined,
-  primaryTools: readonly string[] | undefined,
+  { sessionRules, primaryTools, subagentDepth }: Settings,
 ): AgentToolAccess {
   const mode = readMode(agent.mode);
   const summary = {
@@ -188,17 +251,24 @@ function agentAccess(
     sessionRules === undefined
       ? unknownDecision
       : decide(permission, [...agentRules, ...sessionRules], offered);
-  const subagentDecision = () =>
-    primaryTools === undefined || sessionRules === undefined
-      ? unknownDecision
-      : decide(
-          permission,
-          [
-            ...agentRules,
-            ...subagentSessionRules(agentRules, sessionRules, primaryTools),
-          ],
-          offered,
-        );
+  const subagentDecision = () => {
+    if (
+      primaryTools === undefined ||
+      sessionRules === undefined ||
+      subagentDepth === undefined
+    ) {
+      return unknownDecision;
+    }
+    const setup = subagentSetup(
+      agentRules,
+      sessionRules,
+      primaryTools,
+      subagentDepth,
+    );
+    return setup.toolsOff.has(tool)
+      ? turnedOff
+      : decide(permission, [...agentRules, ...setup.sessionRules], offered);
+  };
   switch (mode) {
     case "subagent":
       return { ...summary, ...subagentDecision() };
@@ -230,8 +300,11 @@ export function resolveToolAgentAccess(
   agents: readonly AgentInput[],
   options: ToolAgentAccessOptions = {},
 ): ToolAgentAccess[] {
-  const sessionRules = readRuleset(field(options, "sessionPermission") ?? []);
-  const primaryTools = readStringList(field(options, "primaryTools"));
+  const settings: Settings = {
+    sessionRules: readRuleset(field(options, "sessionPermission") ?? []),
+    primaryTools: readStringList(field(options, "primaryTools")),
+    subagentDepth: readDepth(field(options, "subagentDepth")),
+  };
   const readableAgents = readItems(agents)
     .map(readAgent)
     .filter((agent) => agent !== undefined);
@@ -244,7 +317,7 @@ export function resolveToolAgentAccess(
         tool,
         permission,
         agents: readableAgents.map((agent) =>
-          agentAccess(agent, permission, sessionRules, primaryTools),
+          agentAccess(agent, tool, permission, settings),
         ),
       };
     });
