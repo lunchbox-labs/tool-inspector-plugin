@@ -30,7 +30,7 @@ Run `/tools`, or **Browse tools** from the command palette, to list the tools. T
 
 ### In OpenCode
 
-The list has every tool registered for the current project: built-in tools, plugin tools and the tools of connected MCP servers. It isn't narrowed to one model or agent, so it can include tools a given request doesn't get:
+The list has every tool registered for the current project: built-in tools, plugin tools and MCP servers' tools. It isn't narrowed to one model or agent, so it can include tools a given request doesn't get:
 
 - OpenCode offers GPT-5 and later GPT models `patch`, and every other model `edit` and `write`.
 - `websearch` is offered only when a web search provider is set up.
@@ -38,7 +38,9 @@ The list has every tool registered for the current project: built-in tools, plug
 
 The first two say so under the tool's name in its detail. A tool's detail also says when agents with Code Mode call it through `execute` instead of directly, which is how plugin and MCP tools run unless they opt out. It names the agents that get the tool directly instead: those whose rules deny `execute` outright and don't deny the tool itself. A tool that gives Code Mode its own input or description shows those in their own sections. `execute` itself isn't a registered tool, so it isn't listed.
 
-MCP servers' tools come after the other tools, under a heading for each server, and a tool's detail names its server. OpenCode registers a server's tools only while it's connected to the server, so when a configured server isn't connected, a toast names it and says why: it's still connecting, failed to connect (with OpenCode's error), needs authentication or is disabled. Run `/tools` again once a server has connected. Tool Inspector finds a tool's server by the namespace OpenCode registers the tool under, which is the server's name with every character other than letters, digits, `_` and `-` replaced by `_`. Tools of two connected servers whose names give the same namespace, such as `acme.docs` and `acme_docs`, aren't grouped. A plugin's tools are grouped under an MCP server whose name gives the plugin's namespace, such as `opencode`.
+MCP servers' tools come after the other tools, under a heading for each server, and a tool's detail names its server. OpenCode registers a connected server's tools. While a server is starting, reconnecting or failed, or needs authentication, it keeps the tools it last listed for the server, if any; a disabled server has none. When a configured server isn't connected and has no tools listed, a toast names it and says why: it's still connecting, failed to connect, needs authentication or is disabled. For a failed server the toast shows the first line of OpenCode's error, and `/mcps` shows the rest. Run `/tools` again once a server has connected; a server that has only just connected can take a moment to have its tools listed.
+
+Tool Inspector finds a tool's server by the namespace OpenCode registers the tool under, which is the server's name with every character other than letters, digits, `_` and `-` replaced by `_`. Two servers whose names give the same namespace, such as `acme.docs` and `acme_docs`, can't be told apart: their tools aren't grouped, and while any are listed, the toast names neither server. An MCP server whose name gives a plugin's namespace, such as `opencode` or `automation`, gets that plugin's tools under its heading, and the toast doesn't name it, unless it's disabled.
 
 Typing in the list filters by tool name and MCP server, not by description.
 

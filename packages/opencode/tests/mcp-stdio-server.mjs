@@ -1,5 +1,6 @@
-// A minimal MCP server for the native check: it speaks the legacy stdio transport, one JSON-RPC
-// message per line, and offers one tool. Everything else it is asked gets "method not found".
+// A minimal MCP server for the native check: it talks over stdio, one JSON-RPC message per line,
+// opens with the initialize handshake that OpenCode's `protocol: "legacy"` uses, and offers one
+// tool. Every other request gets "method not found".
 import { createInterface } from "node:readline";
 
 const tool = {

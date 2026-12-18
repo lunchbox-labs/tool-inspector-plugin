@@ -1,8 +1,10 @@
 /**
  * The MCP servers OpenCode reports, and which server each MCP tool comes from. OpenCode registers
- * a connected server's tools under a namespace made from the server's name, with every character
- * other than letters, digits, `_` and `-` replaced by `_` (upstream `packages/core/src/tool/mcp.ts`
- * and `packages/core/src/tool/runtime.ts`). A server that isn't connected has no tools registered.
+ * a server's tools under a namespace made from the server's name, with every character other than
+ * letters, digits, `_` and `-` replaced by `_` (upstream `packages/core/src/tool/mcp.ts` and
+ * `packages/core/src/tool/runtime.ts`). It registers a connected server's tools, and for a server
+ * that is starting, reconnecting, failed or needs authentication, the tools it last listed, if
+ * any. A disabled server has none (upstream `packages/core/src/mcp/lifecycle.ts`).
  */
 
 import { field } from "@lunchbox-labs/tool-inspector-core";
@@ -64,23 +66,21 @@ export function mcpNamespace(server: string): string {
 }
 
 /**
- * The server whose tools OpenCode registers under a namespace. When several servers' names share
- * the namespace, it is the one connected server among them, if there is one. Plugins register
- * tools under namespaces of their own too, so a namespace no server has isn't an MCP server's;
- * a server named like one (`opencode`, say) would be named for that plugin's tools as well.
+ * The server whose tools OpenCode registers under a namespace: the one server with that namespace
+ * that can have tools. When several can, their tools can't be told apart, so none is named.
+ * Plugins register tools under namespaces of their own too, so a namespace no server has isn't an
+ * MCP server's; a server named like one (`automation`, say) would be named for that plugin's tools
+ * as well, unless it is disabled.
  */
 export function serverFor(
   namespace: string,
   servers: readonly McpServer[],
 ): McpServer | undefined {
   const sharing = servers.filter(
-    (server) => mcpNamespace(server.name) === namespace,
+    (server) =>
+      server.status !== "disabled" && mcpNamespace(server.name) === namespace,
   );
-  if (sharing.length === 1) {
-    return sharing[0];
-  }
-  const connected = sharing.filter((server) => server.status === "connected");
-  return connected.length === 1 ? connected[0] : undefined;
+  return sharing.length === 1 ? sharing[0] : undefined;
 }
 
 /** The server as a tool's detail names it, with its title when that isn't its name. */

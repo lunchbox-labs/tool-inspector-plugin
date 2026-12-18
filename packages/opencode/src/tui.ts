@@ -23,6 +23,7 @@ import {
 } from "./host.ts";
 import {
   type McpServer,
+  mcpNamespace,
   readMcpServers,
   serverFor,
   serverLabel,
@@ -34,6 +35,15 @@ type Location = NonNullable<Context["location"]>;
 type DetailRenderer = Awaited<ReturnType<typeof createDetailView>>;
 
 const toastTitle = "Tool Inspector";
+/**
+ * The heading of the tools that aren't any MCP server's, while some are. The host's select orders
+ * a filtered list's groups by their best match and shows no heading for options without one, so
+ * without it they would read as the MCP server's above them (upstream
+ * `packages/tui/src/ui/dialog-select.tsx`).
+ */
+const otherToolsCategory = "Built-in and plugin tools";
+/** How much of a server's error the toast shows; OpenCode's `/mcps` shows all of it. */
+const errorLength = 80;
 /** The input mode the host is in while any dialog is open. */
 const dialogMode = "modal";
 /**
@@ -256,17 +266,28 @@ function nameList(names: readonly string[]): string {
     : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 }
 
+/** The first line of an error, which for a local server's exit can go on with its stderr. */
+function briefError(error: string): string {
+  const line =
+    error
+      .split("\n")
+      .map((part) => part.trim())
+      .find((part) => part !== "") ?? "";
+  return line.length > errorLength
+    ? `${line.slice(0, errorLength - 1)}…`
+    : line;
+}
+
 /** Why a server that isn't connected has no tools listed. */
 function notConnected(server: McpServer): string {
+  const error = briefError(server.error ?? "");
   switch (server.status) {
     case "pending":
       return "still connecting";
     case "disabled":
       return "disabled";
     case "failed":
-      return server.error === undefined
-        ? "failed to connect"
-        : `failed to connect: ${server.error}`;
+      return error === "" ? "failed to connect" : `failed to connect: ${error}`;
     case "needs_auth":
       return "needs authentication";
     case "connected":
@@ -275,11 +296,20 @@ function notConnected(server: McpServer): string {
   }
 }
 
-/** Which servers have no tools listed because they aren't connected, and why. */
+/**
+ * Which servers aren't connected and have no tools listed, and why. A server that isn't connected
+ * can still have the tools OpenCode last listed for it, under its namespace, unless it is disabled.
+ */
 function unlistedServersNotice(
   servers: readonly McpServer[],
+  tools: readonly CatalogTool[],
 ): Notice | undefined {
-  const unlisted = servers.filter((server) => server.status !== "connected");
+  const listed = new Set(tools.map((tool) => tool.namespace));
+  const unlisted = servers.filter(
+    (server) =>
+      server.status === "disabled" ||
+      (server.status !== "connected" && !listed.has(mcpNamespace(server.name))),
+  );
   if (unlisted.length === 0) {
     return undefined;
   }
@@ -293,13 +323,12 @@ function unlistedServersNotice(
     connecting.length === 0
       ? ""
       : ` Run /tools again once ${nameList(connecting)} ${connecting.length === 1 ? "has" : "have"} connected.`;
+  const failed = unlisted.some(
+    (server) => server.status === "failed" || server.status === "needs_auth",
+  );
   return {
-    variant: unlisted.some(
-      (server) => server.status === "failed" || server.status === "needs_auth",
-    )
-      ? "warning"
-      : "info",
-    message: `${opencodeHost.name} isn't connected to these MCP servers, so their tools aren't listed: ${reasons}.${retry}`,
+    variant: failed ? "warning" : "info",
+    message: `${opencodeHost.name} isn't connected to these MCP servers, so their tools aren't listed: ${reasons}.${retry}${failed ? " Run /mcps to see details." : ""}`,
   };
 }
 
@@ -403,7 +432,6 @@ async function readCatalog(
       agentsFailure = errorText(error);
     }
   }
-  const listedServers = new Set(tools.map((tool) => tool.server?.name));
   return {
     tools,
     access,
@@ -419,11 +447,9 @@ async function readCatalog(
       servers === undefined
         ? {
             variant: "warning",
-            message: `Could not read ${opencodeHost.name}'s MCP servers (${serversFailure ?? "no reason given"}), so the list doesn't group MCP tools by server or say which servers' tools are missing.`,
+            message: `Could not read ${opencodeHost.name}'s MCP servers (${serversFailure ?? "no reason given"}), so MCP tools aren't matched to their servers and servers that aren't connected aren't named.`,
           }
-        : unlistedServersNotice(
-            servers.filter((server) => !listedServers.has(server.name)),
-          ),
+        : unlistedServersNotice(servers, tools),
   };
 }
 
@@ -617,6 +643,7 @@ function registerToolBrowser(context: Context): () => void {
     list(catalog: ToolCatalog, current: string | undefined) {
       const sameView = viewContext();
       const shown = display();
+      const grouped = catalog.tools.some((tool) => tool.server !== undefined);
       const selection = context.ui.dialog.select({
         title: "Tools",
         placeholder: "Search tools",
@@ -627,9 +654,11 @@ function registerToolBrowser(context: Context): () => void {
           return {
             title: tool.id,
             value: tool.id,
-            ...(tool.server === undefined
-              ? {}
-              : { category: `MCP: ${tool.server.name}` }),
+            ...(tool.server !== undefined
+              ? { category: `MCP: ${tool.server.name}` }
+              : grouped
+                ? { category: otherToolsCategory }
+                : {}),
             ...(summary === "" ? {} : { description: summary }),
             ...(footer === undefined ? {} : { footer }),
           };
