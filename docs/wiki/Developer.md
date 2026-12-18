@@ -35,7 +35,7 @@ Each host package builds with [tsdown](https://tsdown.dev) from its `tsdown.conf
 
 ## Build local packages
 
-Use the committed npm lockfile and run commands from the repository root. CI uses Node 24; the packages require Node 22.18 or later.
+Use the committed npm lockfile and run commands from the repository root. CI uses Node 26; the packages require Node 22.18 or later.
 
 ```sh
 npm ci
