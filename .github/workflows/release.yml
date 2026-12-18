@@ -124,7 +124,7 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$WORKFLOW_COMMIT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
           package-manager-cache: false
       - name: Validate release metadata
         id: release
@@ -220,7 +220,7 @@ jobs:
           path: release
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Use a trusted-publishing-capable npm version
