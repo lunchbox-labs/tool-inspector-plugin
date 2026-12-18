@@ -2,7 +2,7 @@
 
 Browse the tools available to OpenCode agents from the TUI: each tool's description, input schema and the agents that can use it.
 
-Requires Node **22.18+** and OpenCode **2.6.0** or newer in 2.6.x. Version 1.0 requires OpenCode 2; 0.3.x is the last release for OpenCode 1. For Kilo, use [`@lunchbox-labs/kilo-tool-inspector`](https://www.npmjs.com/package/@lunchbox-labs/kilo-tool-inspector).
+Requires Node **22.18+** and OpenCode **2.6.0** or newer in 2.6.x. For OpenCode 2.4.x, use 1.0.x; 0.3.x is the last release for OpenCode 1. For Kilo, use [`@lunchbox-labs/kilo-tool-inspector`](https://www.npmjs.com/package/@lunchbox-labs/kilo-tool-inspector).
 
 ## Install
 

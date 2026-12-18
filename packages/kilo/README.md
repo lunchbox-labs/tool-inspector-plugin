@@ -2,7 +2,7 @@
 
 Browse the tools available to Kilo agents from the TUI: each tool's description, input schema and the agents that can use it.
 
-Requires Node **22.18+**. Built for Kilo CLI **7.9.x**, starting at **7.9.0**. For OpenCode, use [`@lunchbox-labs/opencode-tool-inspector`](https://www.npmjs.com/package/@lunchbox-labs/opencode-tool-inspector).
+Requires Node **22.18+**. Built for Kilo CLI **7.9.x**, starting at **7.9.0**; for 7.8.x, use 1.0.x. For OpenCode, use [`@lunchbox-labs/opencode-tool-inspector`](https://www.npmjs.com/package/@lunchbox-labs/opencode-tool-inspector).
 
 ## Install
 
