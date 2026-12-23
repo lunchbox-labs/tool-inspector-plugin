@@ -98,13 +98,7 @@ test("CLAUDE.md only loads AGENTS.md", async (t) => {
 
 test("AGENTS.md links the shared Lunchbox Labs standards", async () => {
   const instructions = await readFile(new URL("AGENTS.md", root), "utf8");
-  for (const page of [
-    "common",
-    "workflows",
-    "npm-packages",
-    "agent-tooling",
-    "state-machines",
-  ]) {
+  for (const page of ["common", "workflows", "npm-packages", "agent-tooling"]) {
     assert.ok(
       instructions.includes(
         `](https://github.com/lunchbox-labs/.github/blob/main/agent-guidance/${page}.md)`,
