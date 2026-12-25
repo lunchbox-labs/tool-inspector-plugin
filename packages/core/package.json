@@ -5,6 +5,7 @@
   "description": "Tool Inspector's shared source, bundled into the OpenCode and Kilo packages",
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts"
   }

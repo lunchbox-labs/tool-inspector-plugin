@@ -391,7 +391,7 @@ const distinctOptions = remembered((options: unknown[]) => [
   ),
 ]);
 
-/** A union's options, without repeated ones that aren't object schemas and so read the same. */
+/** A union's options without repeats: the same object, the same boolean, or anything that isn't a schema. */
 function distinctVariants(node: JsonObject): unknown[] | undefined {
   const options = variants(node);
   return options === undefined ? undefined : distinctOptions(options);
