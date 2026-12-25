@@ -469,8 +469,9 @@ test("reloading the project closes an open browser", async () => {
   assert.equal(host.dialog(), undefined);
 });
 
-async function openDetail(host: Awaited<ReturnType<typeof start>>, id: string) {
-  await host.run();
+type Host = Awaited<ReturnType<typeof start>>;
+
+async function chooseTool(host: Host, id: string) {
   const list = host.dialog();
   assert.equal(list?.kind, "select");
   const option = list.props.options.find((item) => item.value === id);
@@ -482,6 +483,11 @@ async function openDetail(host: Awaited<ReturnType<typeof start>>, id: string) {
   const detail = host.dialog();
   assert.equal(detail?.kind, "detail");
   return detail.text;
+}
+
+async function openDetail(host: Host, id: string) {
+  await host.run();
+  return chooseTool(host, id);
 }
 
 test("a tool's detail lists each agent's access, with the patterns that differ", async () => {
@@ -510,6 +516,73 @@ test("the session's own permission rules apply, from its top-level session", asy
   const text = await openDetail(host, "bash");
   assert.match(text, /build {2}Deny/);
   assert.match(text, /plan {2}Deny/);
+});
+
+test("a tool opened after the session's rules or the config change keeps the access from when the list was read", async () => {
+  const session = {
+    id: "ses_1",
+    permission: [{ permission: "bash", pattern: "*", action: "deny" }],
+  };
+  const sessions: Record<string, Record<string, unknown>> = { ses_1: session };
+  const primaryTools = ["skill"];
+  const config: Record<string, unknown> = {
+    model: "openai/gpt-5",
+    experimental: { primary_tools: primaryTools },
+  };
+  const sdk = client();
+  sdk.app.agents = async () => ({
+    data: [
+      { name: "build", mode: "primary", permission: [allowAll] },
+      { name: "docs", mode: "subagent", permission: [allowAll] },
+    ],
+  });
+  const host = await start(sdk, {
+    config,
+    route: { name: "session", params: { sessionID: "ses_1" } },
+    sessions,
+  });
+  await host.run();
+  session.permission[0].action = "allow";
+  sessions.ses_1 = { id: "ses_1", permission: [] };
+  primaryTools.push("read");
+  config.subagent_depth = 0;
+  assert.match(await chooseTool(host, "bash"), /build {2}Deny\ndocs {2}Deny/);
+  await host.escape();
+  assert.match(await chooseTool(host, "read"), /build {2}Allow\ndocs {2}Allow/);
+});
+
+test("when a tool's access can't be worked out its detail opens without agents and a toast says why", async () => {
+  const sdk = client();
+  sdk.app.agents = async () => ({
+    data: [
+      {
+        name: "build",
+        mode: "primary",
+        permission: [
+          {
+            get permission() {
+              throw new Error("rule too long");
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const host = await start(sdk, { config: { model: "openai/gpt-5" } });
+  await host.run();
+  assert.equal(host.toasts.length, 0);
+  const text = await chooseTool(host, "read");
+  assert.doesNotMatch(text, /Agents/);
+  assert.match(text, /^Input\n/m);
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [
+      [
+        "warning",
+        "Could not work out which agents can use read (rule too long), so its detail leaves them out.",
+      ],
+    ],
+  );
 });
 
 test("when agents can't be read the detail opens without them and one toast says why", async () => {

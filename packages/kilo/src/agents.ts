@@ -3,8 +3,8 @@
  * Kilo 7.9 applies when it offers tools to a model and when a tool asks for
  * permission.
  *
- * Pass the agents from `client.app.agents()` and either the items of
- * `client.tool.list({ provider, model })` or the ids from `client.tool.ids()`.
+ * Pass the agents from `client.app.agents()`, then the id of a tool from
+ * `client.tool.list({ provider, model })` or `client.tool.ids()`.
  * Each agent's `permission` ruleset already combines the host's defaults, the
  * global `permission` and legacy `tools` settings and the agent's own rules,
  * and disabled agents are already left out. Only permissions are applied here:
@@ -33,8 +33,6 @@ export interface AgentInput {
   readonly native?: boolean;
   readonly permission?: unknown;
 }
-
-export type ToolInput = string | { readonly id: string };
 
 export interface ToolAgentAccessOptions {
   /** `experimental.primary_tools` from the host config: tools denied to agents running as subagents. */
@@ -132,11 +130,6 @@ function readAgent(value: unknown): AgentInput | undefined {
     native: field(value, "native") === true,
     permission: field(value, "permission"),
   };
-}
-
-function readToolId(value: unknown): string | undefined {
-  const id = typeof value === "string" ? value : field(value, "id");
-  return typeof id === "string" ? id : undefined;
 }
 
 /**
@@ -300,11 +293,14 @@ export function permissionForTool(toolId: string): string {
   return toolId;
 }
 
-export function resolveToolAgentAccess(
-  tools: readonly ToolInput[],
+/**
+ * Reads the options once, up front: the host can change its settings and session rules while the
+ * tool list is open, and every tool opened from that list should follow the same ones.
+ */
+export function createToolAccessResolver(
   agents: readonly AgentInput[],
   options: ToolAgentAccessOptions = {},
-): ToolAgentAccess[] {
+): (tool: string) => ToolAgentAccess {
   const settings: Settings = {
     sessionRules: readRuleset(field(options, "sessionPermission") ?? []),
     primaryTools: readStringList(field(options, "primaryTools")),
@@ -313,17 +309,14 @@ export function resolveToolAgentAccess(
   const readableAgents = readItems(agents)
     .map(readAgent)
     .filter((agent) => agent !== undefined);
-  return readItems(tools)
-    .map(readToolId)
-    .filter((tool) => tool !== undefined)
-    .map((tool) => {
-      const permission = permissionForTool(tool);
-      return {
-        tool,
-        permission,
-        agents: readableAgents.map((agent) =>
-          agentAccess(agent, tool, permission, settings),
-        ),
-      };
-    });
+  return (tool) => {
+    const permission = permissionForTool(tool);
+    return {
+      tool,
+      permission,
+      agents: readableAgents.map((agent) =>
+        agentAccess(agent, tool, permission, settings),
+      ),
+    };
+  };
 }

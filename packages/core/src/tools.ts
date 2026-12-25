@@ -14,10 +14,10 @@ const summaryLength = 100;
 /** The first line of a description without its list marker, short enough for one list row. */
 export function descriptionSummary(description: string | undefined): string {
   const firstLine =
-    description
-      ?.split(/\r?\n/)
-      .map((line) => line.trim().replace(/^[-*•]\s+/, ""))
-      .find((line) => line !== "") ?? "";
+    /\S[^\n]*/
+      .exec(description ?? "")?.[0]
+      .trimEnd()
+      .replace(/^[-*•]\s+/, "") ?? "";
   return firstLine.length > summaryLength
     ? `${firstLine.slice(0, summaryLength - 1).trimEnd()}…`
     : firstLine;
