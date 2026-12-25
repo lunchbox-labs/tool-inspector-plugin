@@ -471,11 +471,6 @@ test("reloading the project closes an open browser", async () => {
 
 type Host = Awaited<ReturnType<typeof start>>;
 
-async function openDetail(host: Host, id: string) {
-  await host.run();
-  return chooseTool(host, id);
-}
-
 async function chooseTool(host: Host, id: string) {
   const list = host.dialog();
   assert.equal(list?.kind, "select");
@@ -488,6 +483,11 @@ async function chooseTool(host: Host, id: string) {
   const detail = host.dialog();
   assert.equal(detail?.kind, "detail");
   return detail.text;
+}
+
+async function openDetail(host: Host, id: string) {
+  await host.run();
+  return chooseTool(host, id);
 }
 
 test("a tool's detail lists each agent's access, with the patterns that differ", async () => {

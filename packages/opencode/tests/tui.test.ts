@@ -113,16 +113,16 @@ function list(host: Host) {
   return dialog;
 }
 
-async function openDetail(host: Host, id: string) {
-  await host.run();
-  return chooseTool(host, id);
-}
-
 async function chooseTool(host: Host, id: string) {
   await list(host).choose(id);
   const detail = host.dialog();
   assert.equal(detail?.kind, "detail");
   return detail;
+}
+
+async function openDetail(host: Host, id: string) {
+  await host.run();
+  return chooseTool(host, id);
 }
 
 /** A read that stays pending until the test settles it. */
