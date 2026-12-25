@@ -4,17 +4,17 @@ import {
   agentAccessLines,
   linesText,
 } from "@lunchbox-labs/tool-inspector-core";
-import { resolveToolAgentAccess } from "../src/agents.ts";
+import { createToolAccessResolver } from "../src/agents.ts";
 import { kiloHost } from "../src/host.ts";
 
 const allowAll = { permission: "*", pattern: "*", action: "allow" } as const;
 
 function render(
   tool: string,
-  agents: Parameters<typeof resolveToolAgentAccess>[1],
-  options?: Parameters<typeof resolveToolAgentAccess>[2],
+  agents: Parameters<typeof createToolAccessResolver>[0],
+  options?: Parameters<typeof createToolAccessResolver>[1],
 ) {
-  const [access] = resolveToolAgentAccess([tool], agents, options);
+  const access = createToolAccessResolver(agents, options)(tool);
   return linesText(agentAccessLines(access, kiloHost));
 }
 

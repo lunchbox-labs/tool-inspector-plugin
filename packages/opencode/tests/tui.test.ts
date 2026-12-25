@@ -115,6 +115,10 @@ function list(host: Host) {
 
 async function openDetail(host: Host, id: string) {
   await host.run();
+  return chooseTool(host, id);
+}
+
+async function chooseTool(host: Host, id: string) {
   await list(host).choose(id);
   const detail = host.dialog();
   assert.equal(detail?.kind, "detail");
@@ -899,6 +903,66 @@ test("a session whose rules can't be read shows every agent's access as unknown 
   assert.match(
     (await openDetail(await start(), "shell")).text,
     /build {2}Allow/,
+  );
+});
+
+test("a tool opened after the session's rules change keeps the access from when the list was read", async () => {
+  const session = {
+    id: "ses_1",
+    permissions: [{ action: "shell", resource: "*", effect: "deny" }],
+  };
+  const host = await start(server(), {
+    route: { type: "session", sessionID: "ses_1" },
+    sessions: { ses_1: session },
+  });
+  await host.run();
+  session.permissions[0].effect = "allow";
+  host.context.data.session.get = () => undefined;
+  assert.match((await chooseTool(host, "shell")).text, /build {2}Deny/);
+});
+
+test("when a tool's access can't be worked out its detail opens without agents and a toast says why", async () => {
+  let unreadable = false;
+  const executeDenied = {
+    action: "execute",
+    resource: "*",
+    get effect() {
+      if (unreadable) {
+        throw new Error("rule too long");
+      }
+      return "deny";
+    },
+  };
+  const host = await start(
+    server({
+      agents: async () => ({
+        data: [
+          {
+            id: "build",
+            mode: "primary",
+            permissions: [allowAll, executeDenied],
+          },
+        ],
+      }),
+    }),
+  );
+  await host.run();
+  unreadable = true;
+  const detail = await chooseTool(host, "github_search");
+  assert.doesNotMatch(detail.text, /\nAgents\n/);
+  // Without the tool's own access, the note can't say which agents get it directly.
+  assert.match(
+    detail.text,
+    /^Agents with Code Mode call this through execute\. Agents denied execute get it as a direct tool\.\nInput\n/,
+  );
+  assert.deepEqual(
+    host.toasts.map((toast) => [toast.variant, toast.message]),
+    [
+      [
+        "warning",
+        "Could not work out which agents can use github_search (rule too long), so its detail leaves them out.",
+      ],
+    ],
   );
 });
 

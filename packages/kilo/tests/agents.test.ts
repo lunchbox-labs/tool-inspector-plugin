@@ -5,7 +5,7 @@ import type {
   PermissionAction,
   PermissionRuleInput,
 } from "@lunchbox-labs/tool-inspector-core";
-import { type AgentInput, resolveToolAgentAccess } from "../src/agents.ts";
+import { type AgentInput, createToolAccessResolver } from "../src/agents.ts";
 
 const rule = (
   permission: string,
@@ -27,11 +27,10 @@ const defaults = [
 function accessFor(
   tool: string,
   agents: AgentInput[],
-  options?: Parameters<typeof resolveToolAgentAccess>[2],
+  options?: Parameters<typeof createToolAccessResolver>[1],
 ): Record<string, AgentToolAccess> {
-  const entry = resolveToolAgentAccess([tool], agents, options).at(0);
-  assert.ok(entry !== undefined);
-  return Object.fromEntries(entry.agents.map((agent) => [agent.agent, agent]));
+  const access = createToolAccessResolver(agents, options)(tool);
+  return Object.fromEntries(access.agents.map((agent) => [agent.agent, agent]));
 }
 
 test("the last matching rule wins, including rules named with wildcards", () => {
@@ -47,9 +46,8 @@ test("the last matching rule wins, including rules named with wildcards", () => 
       permission: [...defaults, rule("github_*", "deny")],
     },
   ];
-  const result = resolveToolAgentAccess(
-    ["read", "bash", "github_create_issue", "question"],
-    agents,
+  const result = ["read", "bash", "github_create_issue", "question"].map(
+    createToolAccessResolver(agents),
   );
   const table = Object.fromEntries(
     result.map((entry) => [
@@ -75,10 +73,13 @@ test("tools that share a permission are decided by that permission", () => {
       permission: [...defaults, rule("edit", "ask"), rule("read", "deny")],
     },
   ];
-  const result = resolveToolAgentAccess(
-    ["write", "apply_patch", "edit", "read_mcp_resource", "list_mcp_resources"],
-    agents,
-  );
+  const result = [
+    "write",
+    "apply_patch",
+    "edit",
+    "read_mcp_resource",
+    "list_mcp_resources",
+  ].map(createToolAccessResolver(agents));
   assert.deepEqual(
     result.map((entry) => [
       entry.tool,
@@ -175,18 +176,16 @@ test("subagents lose question, suggest, primary tools and task, and todowrite un
       ],
     },
   ];
-  const table = (options: Parameters<typeof resolveToolAgentAccess>[2]) =>
-    resolveToolAgentAccess(
-      ["todowrite", "task", "question", "suggest", "skill", "read"],
-      agents,
-      options,
-    ).map((entry) => [
-      entry.tool,
-      entry.agents.map(
-        (agent) =>
-          `${agent.agent}:${agent.access}${agent.offeredToModel === false ? ", not offered" : ""}`,
-      ),
-    ]);
+  const table = (options: Parameters<typeof createToolAccessResolver>[1]) =>
+    ["todowrite", "task", "question", "suggest", "skill", "read"]
+      .map(createToolAccessResolver(agents, options))
+      .map((entry) => [
+        entry.tool,
+        entry.agents.map(
+          (agent) =>
+            `${agent.agent}:${agent.access}${agent.offeredToModel === false ? ", not offered" : ""}`,
+        ),
+      ]);
   const notOffered = [
     "reviewer:deny, not offered",
     "planner:deny, not offered",
@@ -308,10 +307,16 @@ test("primary tools checked under another permission are turned off by their own
   const agents = [
     { name: "reviewer", mode: "subagent", permission: [rule("*", "allow")] },
   ];
-  const result = resolveToolAgentAccess(
-    ["write", "apply_patch", "edit", "read_mcp_resource", "read"],
-    agents,
-    { primaryTools: ["write", "apply_patch", "read_mcp_resource"] },
+  const result = [
+    "write",
+    "apply_patch",
+    "edit",
+    "read_mcp_resource",
+    "read",
+  ].map(
+    createToolAccessResolver(agents, {
+      primaryTools: ["write", "apply_patch", "read_mcp_resource"],
+    }),
   );
   assert.deepEqual(
     result.map((entry) => [
@@ -476,40 +481,22 @@ test("unreadable rules or settings report unknown instead of throwing", () => {
   assert.equal(primary.access, "unknown");
   assert.equal(primary.offeredToModel, undefined);
 
-  const [withNullOptions] = resolveToolAgentAccess(
-    ["read"],
+  const { build } = accessFor(
+    "read",
     [{ name: "build", mode: "primary", permission: defaults }],
     null as unknown as undefined,
   );
-  assert.equal(withNullOptions.agents.at(0)?.access, "allow");
+  assert.equal(build.access, "allow");
 });
 
-test("unusable tool and agent entries are skipped", () => {
-  const result = resolveToolAgentAccess(
-    ["read", { id: "bash" }, { name: "glob" }, 7] as unknown as string[],
-    [
-      { name: "build", mode: "primary", permission: defaults },
-      { mode: "primary", permission: defaults },
-      null,
-    ] as unknown as AgentInput[],
-  );
-  assert.deepEqual(
-    result.map((entry) => [
-      entry.tool,
-      entry.agents.map((agent) => agent.agent),
-    ]),
-    [
-      ["read", ["build"]],
-      ["bash", ["build"]],
-    ],
-  );
-  assert.deepEqual(
-    resolveToolAgentAccess(
-      undefined as unknown as string[],
-      undefined as unknown as AgentInput[],
-    ),
-    [],
-  );
+test("unusable agent entries are skipped", () => {
+  const usable = accessFor("read", [
+    { name: "build", mode: "primary", permission: defaults },
+    { mode: "primary", permission: defaults },
+    null,
+  ] as unknown as AgentInput[]);
+  assert.deepEqual(Object.keys(usable), ["build"]);
+  assert.deepEqual(accessFor("read", undefined as unknown as AgentInput[]), {});
 });
 
 test("permission names ignore case on Windows, as OpenCode does", (t) => {

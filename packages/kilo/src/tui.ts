@@ -13,7 +13,7 @@ import {
   plainTextDetail,
   toolDetail,
 } from "@lunchbox-labs/tool-inspector-core";
-import { type AgentInput, resolveToolAgentAccess } from "./agents.ts";
+import { type AgentInput, createToolAccessResolver } from "./agents.ts";
 import { createDetailViewer } from "./detail-viewer.ts";
 import { kiloHost } from "./host.ts";
 import {
@@ -37,8 +37,8 @@ interface ToolCatalog {
   model: ChosenModel | undefined;
   /** Why the list has names only, shown once as a toast. */
   notice: string | undefined;
-  /** Each tool's access per agent, undefined when the host's agents couldn't be read. */
-  access: ReadonlyMap<string, ToolAgentAccess> | undefined;
+  /** Works out one tool's access per agent, undefined when the host's agents couldn't be read. */
+  access: ((tool: string) => ToolAgentAccess) | undefined;
   /** Why tool details leave out agents, shown once as a toast. */
   agentsNotice: string | undefined;
 }
@@ -132,7 +132,7 @@ async function readAgents(
   if (!Array.isArray(agents)) {
     throw new Error("the response wasn't an agent list");
   }
-  // resolveToolAgentAccess skips entries it can't read.
+  // createToolAccessResolver skips entries it can't read.
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- entries are validated field by field downstream.
   return agents as AgentInput[];
 }
@@ -180,24 +180,18 @@ function subagentDepth(api: TuiPluginApi): unknown {
   }
 }
 
-function accessByTool(
+function toolAccess(
   api: TuiPluginApi,
-  tools: readonly BrowsableTool[],
   agents: readonly AgentInput[],
-): Map<string, ToolAgentAccess> {
-  const resolved = resolveToolAgentAccess(
-    tools.map((tool) => tool.id),
-    agents,
-    {
-      // The module reads the options defensively and reports unreadable ones as unknown.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- validated in resolveToolAgentAccess.
-      primaryTools: primaryTools(api) as readonly string[] | undefined,
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- validated in resolveToolAgentAccess.
-      subagentDepth: subagentDepth(api) as number | undefined,
-      sessionPermission: sessionPermission(api),
-    },
-  );
-  return new Map(resolved.map((access) => [access.tool, access]));
+): (tool: string) => ToolAgentAccess {
+  return createToolAccessResolver(agents, {
+    // The module reads the options defensively and reports unreadable ones as unknown.
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- validated in createToolAccessResolver.
+    primaryTools: primaryTools(api) as readonly string[] | undefined,
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- validated in createToolAccessResolver.
+    subagentDepth: subagentDepth(api) as number | undefined,
+    sessionPermission: sessionPermission(api),
+  });
 }
 
 async function readToolList(
@@ -262,10 +256,10 @@ async function readCatalog(
   });
   const list = await readToolList(api, signal);
   const agents = await agentsRead;
-  let access: Map<string, ToolAgentAccess> | undefined;
+  let access: ToolCatalog["access"];
   if (agents !== undefined) {
     try {
-      access = accessByTool(api, list.tools, agents);
+      access = toolAccess(api, agents);
     } catch (error) {
       agentsFailure = errorText(error);
     }
@@ -348,6 +342,18 @@ function registerToolBrowser(api: TuiPluginApi): void {
     return active;
   };
 
+  const accessFor = (catalog: ToolCatalog, tool: BrowsableTool) => {
+    try {
+      return catalog.access?.(tool.id);
+    } catch (error) {
+      toast(
+        "warning",
+        `Could not work out which agents can use ${tool.id} (${errorText(error)}), so its detail leaves them out.`,
+      );
+      return undefined;
+    }
+  };
+
   const views = {
     async detail(catalog: ToolCatalog, tool: BrowsableTool) {
       const listRevision = revision;
@@ -358,7 +364,7 @@ function registerToolBrowser(api: TuiPluginApi): void {
         catalog.model === undefined
           ? undefined
           : `As offered to ${chosenModelLabel(catalog.model)}`,
-        catalog.access?.get(tool.id),
+        accessFor(catalog, tool),
       );
       const render = await detailViewer();
       if (listRevision !== revision || !sameView()) {
