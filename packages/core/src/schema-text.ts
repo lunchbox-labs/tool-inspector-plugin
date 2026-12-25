@@ -27,11 +27,11 @@ const maximumNesting = 64;
  */
 const maximumReferenceLookups = 50_000;
 /**
- * Caps the keywords, fields and required names copied while following references and merging
- * `allOf` members, as each lookup can copy a whole definition. Deep inheritance copies hundreds
- * of thousands, since each level copies what it inherits.
+ * Caps the keywords, fields and names copied while following references and folding `allOf`
+ * members, as each lookup can copy a whole definition. Hundreds of kinds that each inherit
+ * thousands of fields copy over a million.
  */
-const maximumCopiedEntries = 4_000_000;
+const maximumCopiedEntries = 2_000_000;
 
 /** Thrown when a schema would take more lines, text or work than a detail view allows. */
 class SchemaTooLarge extends Error {}
@@ -52,6 +52,8 @@ interface Rendering {
   typedFields: Map<string, string>;
   /** Merged `allOf` schemas that left out members nested too deeply to follow. */
   cutMerges: WeakSet<JsonObject>;
+  /** Fields already folded, by `allOf` list, and the schema each was folded for. */
+  foldedFields: WeakMap<unknown[], { node: JsonObject; fields: FoldedFields }>;
   /** Names already taken from references, as a definition shared by many fields repeats one. */
   referenceNames: Map<string, string>;
   targets: Map<string, ReturnType<typeof referenceTarget>>;
@@ -325,9 +327,14 @@ function resolveReference(
     hops++;
     countLookup(rendering);
     const siblings = withoutReference(current);
-    reshaped ||= Object.keys(siblings).some((key) => shapeKeys.has(key));
-    current = { ...target.schema, ...siblings };
-    countCopies(rendering, Object.keys(current).length);
+    const siblingKeys = Object.keys(siblings);
+    reshaped ||= siblingKeys.some((key) => shapeKeys.has(key));
+    if (siblingKeys.length === 0) {
+      current = target.schema;
+    } else {
+      current = { ...target.schema, ...siblings };
+      countCopies(rendering, siblingKeys.length + Object.keys(current).length);
+    }
     chain.add(target.reference);
     definition = reshaped ? undefined : target.reference;
   }
@@ -363,61 +370,120 @@ function hasCombinators(node: JsonObject): boolean {
   return variants(node) !== undefined || nonEmptyList(node.allOf) !== undefined;
 }
 
+/** A schema's `properties` and `required` with those of its `allOf` members folded in. */
+interface FoldedFields {
+  properties: unknown;
+  required: unknown;
+  /** The definitions its members refer to, at any level. */
+  definitions: ReadonlySet<string>;
+  /** How many levels of `allOf` it spans. */
+  levels: number;
+  /** Whether members nested too deeply to follow were left out. */
+  cut: boolean;
+}
+
+function foldedFields(
+  node: JsonObject,
+  rendering: Rendering,
+  visiting: ReadonlySet<string>,
+  nesting = 0,
+): FoldedFields {
+  const own: FoldedFields = {
+    properties: node.properties,
+    required: node.required,
+    definitions: new Set(),
+    levels: 0,
+    cut: false,
+  };
+  const members = nonEmptyList(node.allOf);
+  if (members === undefined) {
+    return own;
+  }
+  if (nesting > maximumNesting) {
+    rendering.depthCutoffs++;
+    return { ...own, cut: true };
+  }
+  const known = rendering.foldedFields.get(members);
+  // Keywords beside a `$ref` can replace a definition's own fields and keep its `allOf`. Members
+  // that refer back into a definition being expanded add nothing, so what was folded outside
+  // that definition doesn't hold inside it.
+  if (
+    known !== undefined &&
+    known.node.properties === node.properties &&
+    known.node.required === node.required &&
+    known.fields.definitions.isDisjointFrom(visiting) &&
+    nesting + known.fields.levels <= maximumNesting + 1
+  ) {
+    return known.fields;
+  }
+  countCopies(rendering, members.length);
+  const definitions = new Set<string>();
+  const sources: FoldedFields[] = [];
+  for (const member of members.filter(isObject)) {
+    const resolved = resolveReference(member, rendering, visiting);
+    for (const definition of resolved.visiting.difference(visiting)) {
+      definitions.add(definition);
+    }
+    if (resolved.recursiveReference !== undefined) {
+      definitions.add(resolved.recursiveReference);
+      continue;
+    }
+    sources.push(
+      foldedFields(resolved.node, rendering, resolved.visiting, nesting + 1),
+    );
+  }
+  let levels = 0;
+  let cut = false;
+  const properties: JsonObject = {};
+  const required = new Set<unknown>();
+  for (const source of [...sources, own]) {
+    levels = Math.max(levels, source.levels + 1);
+    cut ||= source.cut;
+    countCopies(rendering, source.definitions.size);
+    for (const definition of source.definitions) {
+      definitions.add(definition);
+    }
+    if (isObject(source.properties)) {
+      countCopies(rendering, Object.keys(source.properties).length);
+      Object.assign(properties, source.properties);
+    }
+    if (Array.isArray(source.required)) {
+      const names: unknown[] = source.required;
+      countCopies(rendering, names.length);
+      for (const name of names) {
+        required.add(name);
+      }
+    }
+  }
+  const fields: FoldedFields = {
+    ...(Object.keys(properties).length === 0
+      ? own
+      : { properties, required: [...required] }),
+    definitions,
+    levels,
+    cut,
+  };
+  if (!cut && definitions.isDisjointFrom(visiting)) {
+    rendering.foldedFields.set(members, { node, fields });
+  }
+  return fields;
+}
+
 /** Folds `allOf` members' properties and required names into one object schema. */
 function mergedAllOf(
   node: JsonObject,
   rendering: Rendering,
   visiting: ReadonlySet<string>,
-  nesting = 0,
 ): JsonObject {
-  const members = nonEmptyList(node.allOf);
-  if (members === undefined) {
+  if (nonEmptyList(node.allOf) === undefined) {
     return node;
   }
   const { allOf: _allOf, ...rest } = node;
-  countCopies(rendering, Object.keys(rest).length + members.length);
-  if (nesting > maximumNesting) {
-    rendering.depthCutoffs++;
-    rendering.cutMerges.add(rest);
-    return rest;
-  }
-  let cut = false;
-  const properties: JsonObject = {};
-  const required = new Set<unknown>();
-  for (const member of [...members, node]) {
-    if (!isObject(member)) {
-      continue;
-    }
-    let memberNode = member;
-    if (member !== node) {
-      const resolved = resolveReference(member, rendering, visiting);
-      memberNode =
-        resolved.recursiveReference === undefined
-          ? mergedAllOf(
-              resolved.node,
-              rendering,
-              resolved.visiting,
-              nesting + 1,
-            )
-          : {};
-      cut ||= rendering.cutMerges.has(memberNode);
-    }
-    if (isObject(memberNode.properties)) {
-      countCopies(rendering, Object.keys(memberNode.properties).length);
-      Object.assign(properties, memberNode.properties);
-    }
-    if (Array.isArray(memberNode.required)) {
-      const memberRequired: unknown[] = memberNode.required;
-      countCopies(rendering, memberRequired.length);
-      for (const name of memberRequired) {
-        required.add(name);
-      }
-    }
-  }
-  const merged =
-    Object.keys(properties).length === 0
-      ? rest
-      : { ...rest, properties, required: [...required] };
+  countCopies(rendering, Object.keys(rest).length);
+  const { properties, required, cut } = foldedFields(node, rendering, visiting);
+  const merged = isObject(properties)
+    ? { ...rest, properties, required }
+    : rest;
   if (cut) {
     rendering.cutMerges.add(merged);
   }
@@ -993,6 +1059,7 @@ export function schemaLines(schema: unknown, hostName: string): TextLine[] {
     depthCutoffs: 0,
     typedFields: new Map(),
     cutMerges: new WeakSet(),
+    foldedFields: new WeakMap(),
     referenceNames: new Map(),
     targets: new Map(),
   };
