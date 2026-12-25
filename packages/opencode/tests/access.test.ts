@@ -4,7 +4,7 @@ import type {
   AgentToolAccess,
   PermissionAction,
 } from "@lunchbox-labs/tool-inspector-core";
-import { resolveToolAgentAccess } from "../src/access.ts";
+import { createToolAccessResolver } from "../src/access.ts";
 
 const rule = (action: string, effect: PermissionAction, resource = "*") => ({
   action,
@@ -25,12 +25,13 @@ function accessFor(
   agent: Record<string, unknown>,
   sessionPermissions?: unknown,
 ): AgentToolAccess {
-  const [access] = resolveToolAgentAccess(
-    [typeof tool === "string" ? { id: tool, permission: tool } : tool],
+  const resolveAccess = createToolAccessResolver(
     [{ id: "agent", mode: "primary", ...agent }],
     { sessionPermissions },
   );
-  return access.agents[0];
+  return resolveAccess(
+    typeof tool === "string" ? { id: tool, permission: tool } : tool,
+  ).agents[0];
 }
 
 test("the last rule for every input decides the general access, and later narrower rules are exceptions", () => {
@@ -68,16 +69,13 @@ test("an action with no rule asks, and a rule's action is matched as a wildcard"
 });
 
 test("a tool is checked under the permission the host reports for it", () => {
-  const [access] = resolveToolAgentAccess(
-    [{ id: "write", permission: "edit" }],
-    [
-      {
-        id: "plan",
-        mode: "primary",
-        permissions: [rule("*", "allow"), rule("edit", "deny")],
-      },
-    ],
-  );
+  const access = createToolAccessResolver([
+    {
+      id: "plan",
+      mode: "primary",
+      permissions: [rule("*", "allow"), rule("edit", "deny")],
+    },
+  ])({ id: "write", permission: "edit" });
   assert.equal(access.tool, "write");
   assert.equal(access.permission, "edit");
   assert.equal(access.agents[0].access, "deny");
@@ -156,8 +154,8 @@ test("unreadable rules are unknown instead of guessed", () => {
 });
 
 test("agents are read field by field: unknown modes are kept, entries without an id are skipped, and the host's own are marked", () => {
-  const [access] = resolveToolAgentAccess(
-    [{ id: "read", permission: "read" }],
+  const read = { id: "read", permission: "read" };
+  const access = createToolAccessResolver(
     [
       { id: "title", mode: "primary", hidden: true, permissions: [] },
       { id: "custom", mode: "background", permissions: [] },
@@ -165,7 +163,7 @@ test("agents are read field by field: unknown modes are kept, entries without an
       null,
     ],
     { nativeAgents: ["title"] },
-  );
+  )(read);
   assert.deepEqual(
     access.agents.map(({ agent, mode, hidden, native }) => ({
       agent,
@@ -178,8 +176,9 @@ test("agents are read field by field: unknown modes are kept, entries without an
       { agent: "custom", mode: "unknown", hidden: false, native: false },
     ],
   );
-  assert.deepEqual(
-    resolveToolAgentAccess([{ id: "read", permission: "read" }], "none"),
-    [{ tool: "read", permission: "read", agents: [] }],
-  );
+  assert.deepEqual(createToolAccessResolver("none")(read), {
+    tool: "read",
+    permission: "read",
+    agents: [],
+  });
 });
