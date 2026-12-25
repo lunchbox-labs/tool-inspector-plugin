@@ -53,6 +53,7 @@ interface Rendering {
   cutMerges: WeakSet<JsonObject>;
   /** Names already taken from references, as a definition shared by many fields repeats one. */
   referenceNames: Map<string, string>;
+  targets: Map<string, ReturnType<typeof referenceTarget>>;
 }
 
 interface DefinitionListing {
@@ -254,6 +255,16 @@ function referenceTarget(
     : undefined;
 }
 
+function knownTarget(rendering: Rendering, reference: string) {
+  if (!rendering.targets.has(reference)) {
+    rendering.targets.set(
+      reference,
+      referenceTarget(rendering.root, reference),
+    );
+  }
+  return rendering.targets.get(reference);
+}
+
 function countLookup(rendering: Rendering): void {
   rendering.remainingLookups--;
   if (rendering.remainingLookups < 0) {
@@ -298,7 +309,7 @@ function resolveReference(
       return { node: current, visiting: chain, chainTooLong: true };
     }
     const target = reference.startsWith("#")
-      ? referenceTarget(rendering.root, reference)
+      ? knownTarget(rendering, reference)
       : undefined;
     if (target === undefined) {
       return { node: current, visiting: chain, unresolvedReference: reference };
@@ -435,7 +446,7 @@ function recursiveTypeName(reference: string, rendering: Rendering): string {
   if (!name.startsWith("__")) {
     return name;
   }
-  const target = referenceTarget(rendering.root, reference);
+  const target = knownTarget(rendering, reference);
   const type = target === undefined ? undefined : ownType(target.schema);
   if (type !== undefined) {
     return shortened(type, maximumLineLength);
@@ -636,8 +647,8 @@ function nestedObject(
   // An empty `properties` beside a union, as some schema generators emit, defers to the union.
   if (
     isObject(merged.properties) &&
-    (Object.keys(merged.properties).length > 0 ||
-      variants(merged) === undefined)
+    (variants(merged) === undefined ||
+      Object.keys(merged.properties).length > 0)
   ) {
     return {
       node: merged,
@@ -844,7 +855,7 @@ function writeProperties(
       const fieldPath = path === "" ? name : `${path}.${name}`;
       const fieldReference =
         isObject(property) && typeof property.$ref === "string"
-          ? referenceTarget(rendering.root, property.$ref)?.reference
+          ? knownTarget(rendering, property.$ref)?.reference
           : undefined;
       if (
         fieldReference !== undefined &&
@@ -982,6 +993,7 @@ export function schemaLines(schema: unknown, hostName: string): TextLine[] {
     typedFields: new Map(),
     cutMerges: new WeakSet(),
     referenceNames: new Map(),
+    targets: new Map(),
   };
   try {
     return rootLines(rendering, schema);
