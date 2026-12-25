@@ -26,8 +26,13 @@ const maximumNesting = 64;
  * short instead of stalling the TUI.
  */
 const maximumReferenceLookups = 50_000;
+/**
+ * Caps the keywords, fields and required names copied while following references and merging
+ * `allOf` members, as each lookup can copy a whole definition.
+ */
+const maximumCopiedEntries = 500_000;
 
-/** Thrown when a schema would take more lines, text or lookups than a detail view shows. */
+/** Thrown when a schema would take more lines, text or work than a detail view allows. */
 class SchemaTooLarge extends Error {}
 
 interface Rendering {
@@ -36,6 +41,7 @@ interface Rendering {
   root: JsonObject;
   lines: TextLine[];
   remainingLookups: number;
+  remainingCopies: number;
   remainingCharacters: number;
   /** Where each shared definition's fields were listed, by its reference. */
   listedDefinitions: Map<string, DefinitionListing>;
@@ -255,6 +261,13 @@ function countLookup(rendering: Rendering): void {
   }
 }
 
+function countCopies(rendering: Rendering, entries: number): void {
+  rendering.remainingCopies -= entries;
+  if (rendering.remainingCopies < 0) {
+    throw new SchemaTooLarge();
+  }
+}
+
 /** How many definitions that only refer to another are followed before giving up. */
 const maximumReferenceHops = 64;
 
@@ -302,6 +315,7 @@ function resolveReference(
     const siblings = withoutReference(current);
     reshaped ||= Object.keys(siblings).some((key) => shapeKeys.has(key));
     current = { ...target.schema, ...siblings };
+    countCopies(rendering, Object.keys(current).length);
     chain.add(target.reference);
     definition = reshaped ? undefined : target.reference;
   }
@@ -348,9 +362,10 @@ function mergedAllOf(
   if (members === undefined) {
     return node;
   }
+  const { allOf: _allOf, ...rest } = node;
+  countCopies(rendering, Object.keys(rest).length);
   if (nesting > maximumNesting) {
     rendering.depthCutoffs++;
-    const { allOf: _allOf, ...rest } = node;
     rendering.cutMerges.add(rest);
     return rest;
   }
@@ -376,16 +391,17 @@ function mergedAllOf(
       cut ||= rendering.cutMerges.has(memberNode);
     }
     if (isObject(memberNode.properties)) {
+      countCopies(rendering, Object.keys(memberNode.properties).length);
       Object.assign(properties, memberNode.properties);
     }
     if (Array.isArray(memberNode.required)) {
       const memberRequired: unknown[] = memberNode.required;
+      countCopies(rendering, memberRequired.length);
       for (const name of memberRequired) {
         required.add(name);
       }
     }
   }
-  const { allOf: _allOf, ...rest } = node;
   const merged =
     Object.keys(properties).length === 0
       ? rest
@@ -959,6 +975,7 @@ export function schemaLines(schema: unknown, hostName: string): TextLine[] {
     root: schema,
     lines: [],
     remainingLookups: maximumReferenceLookups,
+    remainingCopies: maximumCopiedEntries,
     remainingCharacters: maximumCharacters,
     listedDefinitions: new Map(),
     depthCutoffs: 0,

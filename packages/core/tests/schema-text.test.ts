@@ -727,6 +727,48 @@ test("unions whose references fan out are cut short instead of stalling", () => 
   assert.ok(lines.length <= 401);
 });
 
+test("allOf members that fan out over a wide definition are cut short", () => {
+  const names = Array.from({ length: 1_000 }, (_, index) => `name${index}`);
+  const byName = Object.fromEntries(names.map((name) => [name, {}]));
+  const wideDefinitions = {
+    properties: { type: "object", properties: byName },
+    "required names": {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: names,
+    },
+    keywords: { type: "string", ...byName },
+  };
+  const levels = 6;
+  for (const [width, wideDefinition] of Object.entries(wideDefinitions)) {
+    const definitions = Object.fromEntries(
+      Array.from({ length: levels }, (_, level) => [
+        `A${level}`,
+        level === levels - 1
+          ? wideDefinition
+          : {
+              allOf: Array.from({ length: 4 }, () => ({
+                $ref: `#/definitions/A${level + 1}`,
+              })),
+            },
+      ]),
+    );
+    assert.equal(
+      render({
+        type: "object",
+        properties: {
+          first: { type: "string" },
+          value: { $ref: "#/definitions/A0" },
+          last: { type: "string" },
+        },
+        definitions,
+      }),
+      ["first  string", "… Schema too large to show in full."].join("\n"),
+      `many ${width}`,
+    );
+  }
+});
+
 test("self-referencing allOf members render instead of overflowing the stack", () => {
   assert.match(
     render({ allOf: [{ $ref: "#" }] }),
