@@ -28,9 +28,10 @@ const maximumNesting = 64;
 const maximumReferenceLookups = 50_000;
 /**
  * Caps the keywords, fields and required names copied while following references and merging
- * `allOf` members, as each lookup can copy a whole definition.
+ * `allOf` members, as each lookup can copy a whole definition. Deep inheritance copies hundreds
+ * of thousands, since each level copies what it inherits.
  */
-const maximumCopiedEntries = 500_000;
+const maximumCopiedEntries = 4_000_000;
 
 /** Thrown when a schema would take more lines, text or work than a detail view allows. */
 class SchemaTooLarge extends Error {}
@@ -374,7 +375,7 @@ function mergedAllOf(
     return node;
   }
   const { allOf: _allOf, ...rest } = node;
-  countCopies(rendering, Object.keys(rest).length);
+  countCopies(rendering, Object.keys(rest).length + members.length);
   if (nesting > maximumNesting) {
     rendering.depthCutoffs++;
     rendering.cutMerges.add(rest);

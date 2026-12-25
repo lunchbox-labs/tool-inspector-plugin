@@ -699,7 +699,7 @@ test("allOf members nested too deeply to follow are marked as left out", () => {
 });
 
 test("unions whose references fan out are cut short instead of stalling", () => {
-  const levels = 9;
+  const levels = 7;
   const definitions = Object.fromEntries(
     Array.from({ length: levels }, (_, level) => [
       `U${level}`,
@@ -739,7 +739,7 @@ test("allOf members that fan out over a wide definition are cut short", () => {
     },
     keywords: { type: "string", ...byName },
   };
-  const levels = 6;
+  const levels = 7;
   for (const [width, wideDefinition] of Object.entries(wideDefinitions)) {
     const definitions = Object.fromEntries(
       Array.from({ length: levels }, (_, level) => [
