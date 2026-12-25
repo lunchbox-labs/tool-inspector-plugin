@@ -27,11 +27,10 @@ const maximumNesting = 64;
  */
 const maximumReferenceLookups = 50_000;
 /**
- * Caps the keywords, fields and names copied while following references and folding `allOf`
- * members, as each lookup can copy a whole definition. Hundreds of kinds that each inherit
- * thousands of fields copy over a million.
+ * Caps the keywords, fields, options and names gone through behind one schema, as each lookup can
+ * go through all of a large definition's.
  */
-const maximumCopiedEntries = 2_000_000;
+const maximumEntries = 2_000_000;
 
 /** Thrown when a schema would take more lines, text or work than a detail view allows. */
 class SchemaTooLarge extends Error {}
@@ -42,7 +41,7 @@ interface Rendering {
   root: JsonObject;
   lines: TextLine[];
   remainingLookups: number;
-  remainingCopies: number;
+  remainingEntries: number;
   remainingCharacters: number;
   /** Where each shared definition's fields were listed, by its reference. */
   listedDefinitions: Map<string, DefinitionListing>;
@@ -50,10 +49,8 @@ interface Rendering {
   depthCutoffs: number;
   /** The first field that refers to each definition, by its reference. */
   typedFields: Map<string, string>;
-  /** Merged `allOf` schemas that left out members nested too deeply to follow. */
-  cutMerges: WeakSet<JsonObject>;
-  /** Fields already folded, by `allOf` list, and the schema each was folded for. */
-  foldedFields: WeakMap<unknown[], { node: JsonObject; fields: FoldedFields }>;
+  /** What schemas inherit, by `allOf` list. */
+  inheritances: WeakMap<unknown[], Inheritance>;
   /** Names already taken from references, as a definition shared by many fields repeats one. */
   referenceNames: Map<string, string>;
   targets: Map<string, ReturnType<typeof referenceTarget>>;
@@ -107,7 +104,31 @@ function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const literalTexts = new WeakMap<object, string>();
+/**
+ * Keeps what `work` finds for each part of a schema, so a large part that many references lead to
+ * is gone through once.
+ */
+function remembered<Part extends object, Found>(
+  work: (part: Part) => Found,
+): (part: Part) => Found {
+  const known = new WeakMap<Part, { found: Found }>();
+  return (part) => {
+    let entry = known.get(part);
+    if (entry === undefined) {
+      entry = { found: work(part) };
+      known.set(part, entry);
+    }
+    return entry.found;
+  };
+}
+
+const isEmpty = remembered(
+  (object: JsonObject) => Object.keys(object).length === 0,
+);
+
+const objectText = remembered((value: object) =>
+  shortened(JSON.stringify(value), maximumTypeLength),
+);
 
 /** A value as JSON, shortened; large strings are cut before encoding and objects encoded once. */
 function literal(value: unknown): string {
@@ -119,12 +140,7 @@ function literal(value: unknown): string {
     const json = JSON.stringify(value) as string | undefined;
     return shortened(json ?? String(value), maximumTypeLength);
   }
-  let text = literalTexts.get(value);
-  if (text === undefined) {
-    text = shortened(JSON.stringify(value), maximumTypeLength);
-    literalTexts.set(value, text);
-  }
-  return text;
+  return objectText(value);
 }
 
 /** Names the first few values, leaving out repeated names, then counts the rest. */
@@ -179,10 +195,10 @@ function writeDescription(
   }
 }
 
-function withoutReference(node: JsonObject): JsonObject {
+const withoutReference = remembered((node: JsonObject): JsonObject => {
   const { $ref: _reference, ...rest } = node;
   return rest;
-}
+});
 
 function decodedPointerKey(rawKey: string): string {
   try {
@@ -275,9 +291,9 @@ function countLookup(rendering: Rendering): void {
   }
 }
 
-function countCopies(rendering: Rendering, entries: number): void {
-  rendering.remainingCopies -= entries;
-  if (rendering.remainingCopies < 0) {
+function countEntries(rendering: Rendering, entries: number): void {
+  rendering.remainingEntries -= entries;
+  if (rendering.remainingEntries < 0) {
     throw new SchemaTooLarge();
   }
 }
@@ -298,6 +314,7 @@ function resolveReference(
   if (typeof node.$ref !== "string") {
     return { node, visiting };
   }
+  countEntries(rendering, visiting.size);
   const chain = new Set(visiting);
   let current = node;
   let definition: string | undefined;
@@ -333,7 +350,7 @@ function resolveReference(
       current = target.schema;
     } else {
       current = { ...target.schema, ...siblings };
-      countCopies(rendering, siblingKeys.length + Object.keys(current).length);
+      countEntries(rendering, siblingKeys.length + Object.keys(current).length);
     }
     chain.add(target.reference);
     definition = reshaped ? undefined : target.reference;
@@ -366,132 +383,152 @@ function variants(node: JsonObject): unknown[] | undefined {
   return nonEmptyList(node.anyOf) ?? nonEmptyList(node.oneOf);
 }
 
-function hasCombinators(node: JsonObject): boolean {
-  return variants(node) !== undefined || nonEmptyList(node.allOf) !== undefined;
+const distinctOptions = remembered((options: unknown[]) => [
+  ...new Set(
+    options.map((option) =>
+      isObject(option) || typeof option === "boolean" ? option : undefined,
+    ),
+  ),
+]);
+
+/** A union's options, without repeated ones that aren't object schemas and so read the same. */
+function distinctVariants(node: JsonObject): unknown[] | undefined {
+  const options = variants(node);
+  return options === undefined ? undefined : distinctOptions(options);
 }
 
-/** A schema's `properties` and `required` with those of its `allOf` members folded in. */
-interface FoldedFields {
-  properties: unknown;
-  required: unknown;
+/** A schema and the ones it inherits fields from through `allOf`. */
+interface Inheritance {
+  node: JsonObject;
+  members: Inheritance[];
+  /** Whether it has or inherits any fields. */
+  hasFields: boolean;
   /** The definitions its members refer to, at any level. */
   definitions: ReadonlySet<string>;
   /** How many levels of `allOf` it spans. */
   levels: number;
   /** Whether members nested too deeply to follow were left out. */
   cut: boolean;
+  /** Its fields and inherited ones, once they've been folded together. */
+  folded?: Fields;
 }
 
-function foldedFields(
+interface Fields {
+  properties?: unknown;
+  required?: unknown;
+}
+
+const noDefinitions: ReadonlySet<string> = new Set();
+
+function inheritance(
   node: JsonObject,
   rendering: Rendering,
   visiting: ReadonlySet<string>,
   nesting = 0,
-): FoldedFields {
-  const own: FoldedFields = {
-    properties: node.properties,
-    required: node.required,
-    definitions: new Set(),
+): Inheritance {
+  const own: Inheritance = {
+    node,
+    members: [],
+    hasFields: isObject(node.properties) && !isEmpty(node.properties),
+    definitions: noDefinitions,
     levels: 0,
     cut: false,
   };
-  const members = nonEmptyList(node.allOf);
-  if (members === undefined) {
+  const list = nonEmptyList(node.allOf);
+  if (list === undefined) {
     return own;
   }
   if (nesting > maximumNesting) {
-    rendering.depthCutoffs++;
     return { ...own, cut: true };
   }
-  const known = rendering.foldedFields.get(members);
-  // Keywords beside a `$ref` can replace a definition's own fields and keep its `allOf`. Members
-  // that refer back into a definition being expanded add nothing, so what was folded outside
-  // that definition doesn't hold inside it.
+  // Members that refer back into a definition being expanded add nothing, so what's inherited
+  // outside that definition doesn't hold inside it.
+  const holdsHere = (definitions: ReadonlySet<string>) => {
+    countEntries(rendering, Math.min(definitions.size, visiting.size));
+    return definitions.isDisjointFrom(visiting);
+  };
+  const known = rendering.inheritances.get(list);
+  // Keywords beside a `$ref` can replace a definition's own fields and keep its `allOf`.
   if (
     known !== undefined &&
     known.node.properties === node.properties &&
     known.node.required === node.required &&
-    known.fields.definitions.isDisjointFrom(visiting) &&
-    nesting + known.fields.levels <= maximumNesting + 1
+    nesting + known.levels <= maximumNesting + 1 &&
+    holdsHere(known.definitions)
   ) {
-    return known.fields;
+    return known;
   }
-  countCopies(rendering, members.length);
+  countEntries(rendering, list.length);
   const definitions = new Set<string>();
-  const sources: FoldedFields[] = [];
-  for (const member of members.filter(isObject)) {
-    const resolved = resolveReference(member, rendering, visiting);
-    for (const definition of resolved.visiting.difference(visiting)) {
-      definitions.add(definition);
+  const whole: Inheritance = { ...own, members: [], definitions, levels: 1 };
+  for (const schema of list.filter(isObject)) {
+    const resolved = resolveReference(schema, rendering, visiting);
+    if (resolved.visiting !== visiting) {
+      for (const definition of resolved.visiting.difference(visiting)) {
+        definitions.add(definition);
+      }
     }
     if (resolved.recursiveReference !== undefined) {
       definitions.add(resolved.recursiveReference);
       continue;
     }
-    sources.push(
-      foldedFields(resolved.node, rendering, resolved.visiting, nesting + 1),
+    const member = inheritance(
+      resolved.node,
+      rendering,
+      resolved.visiting,
+      nesting + 1,
     );
-  }
-  let levels = 0;
-  let cut = false;
-  const properties: JsonObject = {};
-  const required = new Set<unknown>();
-  for (const source of [...sources, own]) {
-    levels = Math.max(levels, source.levels + 1);
-    cut ||= source.cut;
-    countCopies(rendering, source.definitions.size);
-    for (const definition of source.definitions) {
+    countEntries(rendering, member.definitions.size);
+    for (const definition of member.definitions) {
       definitions.add(definition);
     }
-    if (isObject(source.properties)) {
-      countCopies(rendering, Object.keys(source.properties).length);
-      Object.assign(properties, source.properties);
-    }
-    if (Array.isArray(source.required)) {
-      const names: unknown[] = source.required;
-      countCopies(rendering, names.length);
-      for (const name of names) {
-        required.add(name);
+    whole.members.push(member);
+    whole.hasFields ||= member.hasFields;
+    whole.levels = Math.max(whole.levels, member.levels + 1);
+    whole.cut ||= member.cut;
+  }
+  if (!whole.cut && holdsHere(definitions)) {
+    rendering.inheritances.set(list, whole);
+  }
+  return whole;
+}
+
+/** A schema's `properties` and `required` with inherited ones folded in. */
+function foldedFields(inherited: Inheritance, rendering: Rendering): Fields {
+  if (!inherited.hasFields || inherited.members.length === 0) {
+    return inherited.node;
+  }
+  if (inherited.folded === undefined) {
+    const properties: JsonObject = {};
+    const required = new Set<unknown>();
+    for (const fields of [
+      ...inherited.members.map((member) => foldedFields(member, rendering)),
+      inherited.node,
+    ]) {
+      if (isObject(fields.properties)) {
+        countEntries(rendering, Object.keys(fields.properties).length);
+        Object.assign(properties, fields.properties);
+      }
+      if (Array.isArray(fields.required)) {
+        const names: unknown[] = fields.required;
+        countEntries(rendering, names.length);
+        for (const name of names) {
+          required.add(name);
+        }
       }
     }
+    inherited.folded = { properties, required: [...required] };
   }
-  const fields: FoldedFields = {
-    ...(Object.keys(properties).length === 0
-      ? own
-      : { properties, required: [...required] }),
-    definitions,
-    levels,
-    cut,
-  };
-  if (!cut && definitions.isDisjointFrom(visiting)) {
-    rendering.foldedFields.set(members, { node, fields });
-  }
-  return fields;
+  return inherited.folded;
 }
 
-/** Folds `allOf` members' properties and required names into one object schema. */
-function mergedAllOf(
-  node: JsonObject,
-  rendering: Rendering,
-  visiting: ReadonlySet<string>,
-): JsonObject {
-  if (nonEmptyList(node.allOf) === undefined) {
-    return node;
-  }
-  const { allOf: _allOf, ...rest } = node;
-  countCopies(rendering, Object.keys(rest).length);
-  const { properties, required, cut } = foldedFields(node, rendering, visiting);
-  const merged = isObject(properties)
-    ? { ...rest, properties, required }
-    : rest;
-  if (cut) {
-    rendering.cutMerges.add(merged);
-  }
-  return merged;
-}
+/** The texts in a list, once each. */
+const distinctTexts = remembered((list: unknown[]) => [
+  ...new Set(list.filter((item): item is string => typeof item === "string")),
+]);
 
 /** The one JSON type a schema or all of its union's options have, if any. */
-function ownType(schema: JsonObject): string | undefined {
+const ownType = remembered((schema: JsonObject): string | undefined => {
   if (typeof schema.type === "string") {
     return schema.type;
   }
@@ -504,7 +541,7 @@ function ownType(schema: JsonObject): string | undefined {
   );
   const [only] = types;
   return types.size === 1 ? only : undefined;
-}
+});
 
 /** Names a reference back into a definition being expanded. */
 function recursiveTypeName(reference: string, rendering: Rendering): string {
@@ -543,10 +580,7 @@ function typeName(
   visiting: ReadonlySet<string>,
   depth: number,
 ): string {
-  if (
-    schema === true ||
-    (isObject(schema) && Object.keys(schema).length === 0)
-  ) {
+  if (schema === true || (isObject(schema) && isEmpty(schema))) {
     return "any";
   }
   if (schema === false) {
@@ -579,7 +613,7 @@ function typeName(
         : `unresolved reference ${referenceName(resolved.unresolvedReference, rendering)}`
       : known;
   }
-  const node = mergedAllOf(resolved.node, rendering, resolved.visiting);
+  const { node } = resolved;
   const nestedName = (nested: unknown) =>
     shortened(
       typeName(nested, rendering, resolved.visiting, depth + 1),
@@ -594,7 +628,7 @@ function typeName(
       const tuple = `tuple of ${namedValues(elements, nestedName, ", ")}`;
       const rest =
         prefixItems === undefined ? node.additionalItems : node.items;
-      return isObject(rest) && Object.keys(rest).length > 0
+      return isObject(rest) && !isEmpty(rest)
         ? `${tuple}, then ${pluralType(nestedName(rest))}`
         : tuple;
     }
@@ -609,17 +643,13 @@ function typeName(
     const values: unknown[] = node.enum;
     return namedValues(values, literal, " | ");
   }
-  const alternatives = variants(node);
+  const alternatives = distinctVariants(node);
   if (alternatives !== undefined) {
     return namedValues(alternatives, nestedName, " | ", { distinct: true });
   }
   const type = node.type;
   if (Array.isArray(type)) {
-    const typeNames = [
-      ...new Set(
-        type.filter((item): item is string => typeof item === "string"),
-      ),
-    ];
+    const typeNames = distinctTexts(type);
     let array: string | undefined;
     return typeNames.length === 0
       ? "any"
@@ -635,8 +665,11 @@ function typeName(
   if (type === "array") {
     return arrayName();
   }
-  if (type === "object" || isObject(node.properties)) {
-    if (!isObject(node.properties) && isObject(node.additionalProperties)) {
+  const listsFields =
+    isObject(node.properties) ||
+    inheritance(node, rendering, resolved.visiting).hasFields;
+  if (type === "object" || listsFields) {
+    if (!listsFields && isObject(node.additionalProperties)) {
       return `object with ${nestedName(node.additionalProperties)} values`;
     }
     return "object";
@@ -710,24 +743,23 @@ function nestedObject(
   if (resolved.recursiveReference !== undefined) {
     return undefined;
   }
-  const merged = mergedAllOf(resolved.node, rendering, resolved.visiting);
-  // An empty `properties` beside a union, as some schema generators emit, defers to the union.
-  if (
-    isObject(merged.properties) &&
-    (variants(merged) === undefined ||
-      Object.keys(merged.properties).length > 0)
-  ) {
-    return {
-      node: merged,
-      visiting: resolved.visiting,
-      definition: resolved.definition,
-    };
+  const { properties, items } = resolved.node;
+  const { hasFields, cut } = inheritance(
+    resolved.node,
+    rendering,
+    resolved.visiting,
+  );
+  if (cut) {
+    rendering.depthCutoffs++;
   }
-  const items = merged.items;
+  const alternatives = distinctVariants(resolved.node);
+  // An empty `properties` beside a union, as some schema generators emit, defers to the union.
+  if (hasFields || (isObject(properties) && alternatives === undefined)) {
+    return resolved;
+  }
   if (isObject(items)) {
     return nestedObject(items, rendering, resolved.visiting, nesting + 1);
   }
-  const alternatives = variants(merged);
   if (alternatives !== undefined) {
     const objects = alternatives
       .filter(isObject)
@@ -745,7 +777,7 @@ function listedObjectVariants(
   rendering: Rendering,
   visiting: ReadonlySet<string>,
 ): number {
-  return (variants(node) ?? []).filter(
+  return (distinctVariants(node) ?? []).filter(
     (variant) =>
       isObject(variant) &&
       nestedObject(variant, rendering, visiting) !== undefined,
@@ -766,12 +798,12 @@ function recursiveDefinition(
   if (resolved.recursiveReference !== undefined) {
     return resolved.recursiveReference;
   }
-  const merged = mergedAllOf(resolved.node, rendering, resolved.visiting);
-  const present = (variants(merged) ?? []).filter(
+  const { items } = resolved.node;
+  const present = (distinctVariants(resolved.node) ?? []).filter(
     (variant) => !(isObject(variant) && variant.type === "null"),
   );
-  const inner = isObject(merged.items)
-    ? merged.items
+  const inner = isObject(items)
+    ? items
     : present.length === 1 && isObject(present[0])
       ? present[0]
       : undefined;
@@ -808,25 +840,23 @@ function objectUnion(
   if (resolved.recursiveReference !== undefined) {
     return undefined;
   }
-  const merged = mergedAllOf(resolved.node, rendering, resolved.visiting);
-  if (listedObjectVariants(merged, rendering, resolved.visiting) > 1) {
-    return {
-      node: merged,
-      visiting: resolved.visiting,
-      definition: resolved.definition,
-    };
+  const { items } = resolved.node;
+  if (listedObjectVariants(resolved.node, rendering, resolved.visiting) > 1) {
+    return resolved;
   }
   // A nullable union wraps the union beside a null option.
-  const present = (variants(merged) ?? []).filter(
+  const present = (distinctVariants(resolved.node) ?? []).filter(
     (variant) => !(isObject(variant) && variant.type === "null"),
   );
   if (present.length === 1 && isObject(present[0])) {
     return objectUnion(present[0], rendering, resolved.visiting, nesting + 1);
   }
-  return isObject(merged.items)
-    ? objectUnion(merged.items, rendering, resolved.visiting, nesting + 1)
+  return isObject(items)
+    ? objectUnion(items, rendering, resolved.visiting, nesting + 1)
     : undefined;
 }
+
+const distinctNames = remembered((names: unknown[]) => new Set(names));
 
 /**
  * Lists an object schema's properties, then each option of a union beside them, indented by
@@ -907,17 +937,13 @@ function writeProperties(
     ) === true
       ? alternatives
       : [];
-  const properties = isObject(objectSchema.properties)
-    ? Object.entries(objectSchema.properties)
+  const inherited = inheritance(objectSchema, rendering, visiting);
+  const fields = foldedFields(inherited, rendering);
+  const properties = isObject(fields.properties)
+    ? Object.entries(fields.properties)
     : [];
   if (properties.length > 0) {
-    const required = new Set(
-      Array.isArray(objectSchema.required)
-        ? objectSchema.required.filter(
-            (name): name is string => typeof name === "string",
-          )
-        : [],
-    );
+    const required = distinctNames(nonEmptyList(fields.required) ?? []);
     for (const [name, property] of properties) {
       const fieldPath = path === "" ? name : `${path}.${name}`;
       const fieldReference =
@@ -931,11 +957,7 @@ function writeProperties(
         rendering.typedFields.set(fieldReference, fieldPath);
       }
       const resolved = isObject(property)
-        ? mergedAllOf(
-            resolveReference(property, rendering, visiting).node,
-            rendering,
-            visiting,
-          )
+        ? resolveReference(property, rendering, visiting).node
         : {};
       const details = [
         typeName(property, rendering, visiting, depth),
@@ -961,7 +983,7 @@ function writeProperties(
       }
     }
   }
-  if (rendering.cutMerges.has(objectSchema)) {
+  if (inherited.cut) {
     write(rendering, [plain(`${indentText(depth)}…`)]);
   }
   if (properties.length > 0 && listedOptions.length > 0) {
@@ -1021,18 +1043,19 @@ function rootLines(rendering: Rendering, schema: JsonObject): TextLine[] {
     }
   }
   const resolved = resolveReference(schema, rendering, noneVisiting).node;
-  const merged = mergedAllOf(resolved, rendering, noneVisiting);
-  const informative = variants(merged)?.some((variant) =>
+  const alternatives = variants(resolved);
+  const informative = alternatives?.some((variant) =>
     informativeVariant(variant, rendering, noneVisiting),
   );
   if (informative === true) {
     write(rendering, [muted("Takes one of these inputs:")]);
-    writeProperties(rendering, merged, noneVisiting, 0, "");
+    writeProperties(rendering, resolved, noneVisiting, 0, "");
     return rendering.lines;
   }
   const type = typeName(schema, rendering, noneVisiting, 0);
   if (type === "object" || type === "any") {
-    return hasCombinators(resolved)
+    return alternatives !== undefined ||
+      nonEmptyList(resolved.allOf) !== undefined
       ? capped(rawSchemaLines(rendering.hostName, schema))
       : [[muted("Takes no input.")]];
   }
@@ -1053,13 +1076,12 @@ export function schemaLines(schema: unknown, hostName: string): TextLine[] {
     root: schema,
     lines: [],
     remainingLookups: maximumReferenceLookups,
-    remainingCopies: maximumCopiedEntries,
+    remainingEntries: maximumEntries,
     remainingCharacters: maximumCharacters,
     listedDefinitions: new Map(),
     depthCutoffs: 0,
     typedFields: new Map(),
-    cutMerges: new WeakSet(),
-    foldedFields: new WeakMap(),
+    inheritances: new WeakMap(),
     referenceNames: new Map(),
     targets: new Map(),
   };

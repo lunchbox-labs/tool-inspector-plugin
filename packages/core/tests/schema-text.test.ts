@@ -699,7 +699,7 @@ test("allOf members nested too deeply to follow are marked as left out", () => {
 });
 
 test("unions whose references fan out are cut short instead of stalling", () => {
-  const levels = 7;
+  const levels = 9;
   const definitions = Object.fromEntries(
     Array.from({ length: levels }, (_, level) => [
       `U${level}`,
@@ -769,37 +769,151 @@ function inheritanceGraph(levels: number) {
   return definitions;
 }
 
-test("schemas that copy wide definitions over and over are cut short", () => {
+/** `D0`, a chain of definitions that only refer onward or, every 60th, hold the next, to `last`. */
+function chained(
+  length: number,
+  keyword: "allOf" | "anyOf",
+  last: object,
+  name = "D",
+) {
+  const definitions: Record<string, unknown> = {};
+  for (let index = 0; index < length; index++) {
+    const next = { $ref: `#/definitions/${name}${index + 1}` };
+    definitions[`${name}${index}`] =
+      index % 60 === 59 ? { [keyword]: [next] } : next;
+  }
+  return { ...definitions, [`${name}${length}`]: last };
+}
+
+test("schemas that go through large definitions over and over are cut short", () => {
   const names = Array.from({ length: 1_000 }, (_, index) => `name${index}`);
   const byName = Object.fromEntries(names.map((name) => [name, {}]));
-  // Referring back to the first definition keeps folded fields from being reused.
+  // Referring back to the first definition keeps what's inherited from being reused.
   const back = { $ref: "#/definitions/D0" };
-  const wideDefinitions = {
-    fields: fannedOut(6, "allOf", { allOf: [back], properties: byName }),
-    "required names": fannedOut(6, "allOf", {
+  const largeDefinitions = {
+    fields: fannedOut(7, "allOf", { allOf: [back], properties: byName }),
+    "required names": fannedOut(7, "allOf", {
       allOf: [back],
       properties: { id: {} },
       required: names,
     }),
-    members: fannedOut(6, "allOf", { allOf: [back, ...names] }),
+    members: fannedOut(7, "allOf", { allOf: [back, ...names] }),
     "inherited definitions": inheritanceGraph(60),
-    "keywords beside allOf": fannedOut(7, "anyOf", { allOf: [{}], ...byName }),
     "keywords beside references": fannedOut(7, "anyOf", {}, byName),
-  };
-  for (const [width, definitions] of Object.entries(wideDefinitions)) {
-    assert.equal(
-      render({
-        type: "object",
-        properties: {
-          first: { type: "string" },
-          value: { $ref: "#/definitions/D0" },
-          last: { type: "string" },
-        },
-        definitions,
+    "references being followed": chained(3_000, "allOf", {
+      allOf: names.map(() => ({ $ref: "#/definitions/Text" })),
+    }),
+    "references checked for reuse": {
+      ...chained(480, "anyOf", {
+        anyOf: names.slice(0, 30).map(() => ({ $ref: "#/definitions/Kinds" })),
       }),
-      ["first  string", "… Schema too large to show in full."].join("\n"),
-      `many ${width}`,
+      ...chained(1_800, "allOf", {}, "Parent"),
+      Kinds: {
+        anyOf: names
+          .slice(0, 60)
+          .map(() => ({ allOf: [{ $ref: "#/definitions/Kind" }] })),
+      },
+      Kind: { allOf: [{ $ref: "#/definitions/Parent0" }] },
+    },
+  };
+  for (const [part, definitions] of Object.entries(largeDefinitions)) {
+    const lines = render({
+      type: "object",
+      properties: {
+        first: { type: "string" },
+        value: { $ref: "#/definitions/D0" },
+        last: { type: "string" },
+      },
+      definitions: { ...definitions, Text: { type: "string" } },
+    }).split("\n");
+    assert.equal(lines[0], "first  string");
+    assert.equal(lines.at(-1), "… Schema too large to show in full.", part);
+    assert.ok(lines.length <= 3, part);
+  }
+});
+
+test("tens of thousands of fields inherited over many levels are still listed", () => {
+  const definitions: Record<string, unknown> = {};
+  for (let level = 0; level < 60; level++) {
+    const names = Array.from(
+      { length: 450 },
+      (_, index) => `f${level}_${index}`,
     );
+    definitions[`Level${level}`] = {
+      allOf: level === 0 ? [] : [{ $ref: `#/definitions/Level${level - 1}` }],
+      properties: Object.fromEntries(names.map((name) => [name, {}])),
+      required: names,
+    };
+  }
+  const lines = render({ $ref: "#/definitions/Level59", definitions }).split(
+    "\n",
+  );
+  assert.equal(lines.length, 401);
+  assert.equal(lines[399], "f0_399  any, required");
+});
+
+test("a large part of a schema is gone through once, not for each reference to it", () => {
+  const width = 1_000;
+  const names = Array.from({ length: width }, (_, index) => `name${index}`);
+  const byName = Object.fromEntries(names.map((name) => [name, {}]));
+  let reads = 0;
+  const counted = <Part extends object>(part: Part): Part =>
+    new Proxy(part, {
+      get(target, key, receiver) {
+        reads++;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+      ownKeys(target) {
+        const keys = Reflect.ownKeys(target);
+        reads += keys.length;
+        return keys;
+      },
+    });
+  const start = { $ref: "#/definitions/D0" };
+  const largeParts = {
+    "keywords beside a reference that names nothing": fannedOut(6, "anyOf", {
+      anyOf: [counted({ $ref: "#/definitions/Missing", ...byName })],
+    }),
+    "fields beside a union": fannedOut(6, "anyOf", {
+      properties: counted(byName),
+      anyOf: [{ type: "null" }, { type: "string" }],
+    }),
+    "type names": fannedOut(6, "anyOf", { type: counted(names) }),
+    "options that aren't schemas": fannedOut(6, "anyOf", {
+      anyOf: counted(names),
+    }),
+    "options of a recursive definition": {
+      ...fannedOut(6, "anyOf", { $ref: "#/definitions/__schema0" }),
+      __schema0: { anyOf: counted([start, ...names]) },
+    },
+    "a reference many keys deep": {
+      ...fannedOut(6, "anyOf", {
+        anyOf: [{ $ref: `#/definitions/deep${"/deep".repeat(width)}` }],
+      }),
+      deep: names.reduce((deep) => counted({ deep }), {}),
+    },
+    "required names": {
+      D0: {
+        properties: Object.fromEntries(
+          names
+            .slice(0, 100)
+            .map((name) => [
+              name,
+              { $ref: "#/definitions/Record", properties: { id: {} } },
+            ]),
+        ),
+      },
+      Record: { required: counted(names) },
+    },
+  };
+  for (const [name, definitions] of Object.entries(largeParts)) {
+    reads = 0;
+    render({
+      type: "object",
+      properties: { value: { $ref: "#/definitions/__schema0" } },
+      definitions: { __schema0: start, ...definitions },
+    });
+    assert.ok(reads < 200 * width, `${name} read ${reads} times`);
   }
 });
 
