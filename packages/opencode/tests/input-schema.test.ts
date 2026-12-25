@@ -245,7 +245,8 @@ test("a Zod schema converts itself where it can, and otherwise through a Zod ins
   });
 
   // zod/mini schemas don't, so only Zod's converter reads them.
-  const mini = { "~standard": { vendor: "zod" }, _zod: { def: {} } };
+  const zodMini = () => ({ "~standard": { vendor: "zod" }, _zod: { def: {} } });
+  const mini = zodMini();
   const calls: unknown[][] = [];
   const zod: ZodConverter = {
     toJSONSchema(...call) {
@@ -260,7 +261,7 @@ test("a Zod schema converts itself where it can, and otherwise through a Zod ins
   assert.deepEqual(calls, [[mini, { target: "draft-2020-12", io: "input" }]]);
 
   // The host has that converter and plugins don't, so this is the plugin's limit.
-  for (const schema of [mini, { "~standard": {}, _zod: {} }]) {
+  for (const schema of [zodMini(), { "~standard": {}, _zod: {} }]) {
     assert.deepEqual(
       await inputJsonSchema(
         schema,
@@ -319,4 +320,65 @@ test("an input this plugin can't describe says why instead of failing the list",
   circular.self = circular;
   const refused = await inputJsonSchema(circular, none);
   assert.ok("error" in refused && /circular/i.test(refused.error));
+});
+
+test("an Effect or Standard schema converts once, and each answer is a copy of its own", async () => {
+  let conversions = 0;
+  const convert = () => {
+    conversions++;
+    return { type: "object", properties: { path: { type: "string" } } };
+  };
+  const counting = loaders({
+    effect: () =>
+      Promise.resolve<EffectSchemas>({
+        isSchema: () => true,
+        toJsonSchemaDocument: () => ({ schema: convert(), definitions: {} }),
+      }),
+  });
+  for (const schema of [
+    new Map(),
+    { "~standard": { jsonSchema: { input: convert } } },
+  ]) {
+    const first = await inputJsonSchema(schema, counting);
+    const afterFirst = conversions;
+    assert.ok("schema" in first);
+    // Another plugin can call the RPC in the same process and change what it got.
+    Object.assign(first.schema as object, { properties: {} });
+    assert.deepEqual(await inputJsonSchema(schema, counting), {
+      schema: { type: "object", properties: { path: { type: "string" } } },
+    });
+    assert.equal(conversions, afterFirst);
+  }
+});
+
+test("a failed conversion is tried again, and a changed plain JSON Schema is read again", async () => {
+  let ready = false;
+  const lazy = {
+    "~standard": {
+      jsonSchema: {
+        input() {
+          if (!ready) {
+            throw new Error("not ready");
+          }
+          return { type: "object" };
+        },
+      },
+    },
+  };
+  assert.deepEqual(await inputJsonSchema(lazy, none), { error: "not ready" });
+  ready = true;
+  assert.deepEqual(await inputJsonSchema(lazy, none), {
+    schema: { type: "object" },
+  });
+
+  class Described {
+    title = "Before";
+  }
+  for (const schema of [{ title: "Before" }, new Described()]) {
+    await inputJsonSchema(schema, effect);
+    schema.title = "After";
+    assert.deepEqual(await inputJsonSchema(schema, effect), {
+      schema: { title: "After" },
+    });
+  }
 });

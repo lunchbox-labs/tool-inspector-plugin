@@ -109,15 +109,18 @@ function agentAccess(
   };
 }
 
-export function resolveToolAgentAccess(
-  tools: readonly ToolPermission[],
+/**
+ * Reads the session's rules once, up front: the host can change them while the tool list is open,
+ * and every tool opened from that list should follow the same ones.
+ */
+export function createToolAccessResolver(
   agents: unknown,
   options: ToolAgentAccessOptions = {},
-): ToolAgentAccess[] {
+): (tool: ToolPermission) => ToolAgentAccess {
   const sessionRules = readRuleset(options.sessionPermissions ?? []);
   const nativeAgents = options.nativeAgents ?? [];
   const listed = Array.isArray(agents) ? (agents as unknown[]) : [];
-  return tools.map((tool) => ({
+  return (tool) => ({
     tool: tool.id,
     permission: tool.permission,
     agents: listed
@@ -125,5 +128,5 @@ export function resolveToolAgentAccess(
         agentAccess(agent, tool.permission, sessionRules, nativeAgents),
       )
       .filter((access) => access !== undefined),
-  }));
+  });
 }
