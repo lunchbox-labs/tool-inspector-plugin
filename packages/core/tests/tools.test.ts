@@ -26,6 +26,8 @@ test("a description is summarized by its first line with text, shortened to 100 
     descriptionSummary("\r\n  \n  - Runs a command. \r\nMore detail."),
     "Runs a command.",
   );
+  assert.equal(descriptionSummary("* Reads a file."), "Reads a file.");
+  assert.equal(descriptionSummary("• Reads a file."), "Reads a file.");
   assert.equal(descriptionSummary("a".repeat(100)), "a".repeat(100));
   assert.equal(descriptionSummary("a".repeat(101)), `${"a".repeat(99)}…`);
 });
