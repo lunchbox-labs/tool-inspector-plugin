@@ -570,7 +570,7 @@ test("when a tool's access can't be worked out its detail opens without agents a
   });
   const host = await start(sdk, { config: { model: "openai/gpt-5" } });
   await host.run();
-  assert.deepEqual(host.toasts, []);
+  assert.equal(host.toasts.length, 0);
   const text = await chooseTool(host, "read");
   assert.doesNotMatch(text, /Agents/);
   assert.match(text, /^Input\n/m);
