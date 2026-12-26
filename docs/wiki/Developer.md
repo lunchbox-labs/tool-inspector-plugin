@@ -1,15 +1,6 @@
 # Developer documentation
 
-For contributors and maintainers working on Tool Inspector:
-
-- [Workspace layout](#workspace-layout): the host packages and their shared core.
-- [Local builds and checks](#build-local-packages): local builds, each package's shape and compatibility checks for each host.
-- [RPC](#rpc): the tool list the OpenCode package serves to other clients.
-- [Publishing](Publishing): trusted publisher setup and the release workflow.
-
 These wiki pages are published from [docs/wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/tree/main/docs/wiki) on every push to `main` that changes them; change them there.
-
-The repository's [AGENTS.md](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/AGENTS.md) and linked shared standards remain the authoritative machine instructions. [User documentation](Home#user-documentation) covers installation and everyday use.
 
 ## Workspace layout
 
@@ -23,7 +14,7 @@ The repository is an npm workspace with one lockfile. Its two host packages shar
 
 The hosts have different plugin APIs, so each host package holds the code that reads its host's API: it reads the host's tools and agents, works out agent access by its host's rules (`src/agents.ts` in the Kilo package, `src/access.ts` in the OpenCode package) and drives its host's dialogs (`src/tui.ts`). Core holds only what both use, imports no package and reads neither API; neither host package imports the other's packages. `packages/core/tests/layout.test.ts` checks both.
 
-A `Host` profile holds what the shared code needs from a host as data: the host's name in messages, how access is labelled and the notes shown above a tool's agents. Anything only one host uses, such as the OpenCode package's notes under a tool's name, its own agents and what to do when the server part doesn't answer, stays in that package.
+A `Host` profile holds what the shared code needs from a host as data: the host's name in messages and the notes shown above a tool's agents. Anything only one host uses, such as the OpenCode package's notes under a tool's name, its own agents and what to do when the server part doesn't answer, stays in that package.
 
 OpenCode 2 lists tools to server plugins only, so the OpenCode package has two parts. The server part (`src/server.ts`) registers an [RPC](#rpc) (`src/rpc.ts`) that returns the tool registry (`src/list-tools.ts`) with each tool's input converted to JSON Schema (`src/input-schema.ts`), in the order of cases OpenCode's `packages/core/src/tool/runtime.ts` takes. The TUI part (`src/tui.ts`) calls it, reads agents, MCP servers (`src/mcp-servers.ts`) and session rules through the client, and shows the browser.
 
@@ -84,11 +75,6 @@ Tests should protect observable behavior, safety boundaries and host contracts. 
 ## Host compatibility
 
 Each host package keeps its supported range and floor in its tests folder: [packages/opencode/tests/opencode.json](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/packages/opencode/tests/opencode.json) and [packages/kilo/tests/kilo.json](https://github.com/lunchbox-labs/tool-inspector-plugin/blob/main/packages/kilo/tests/kilo.json).
-
-| Host | Host dev dependencies | `@opentui/*` | `solid-js` | `effect` |
-| --- | --- | --- | --- | --- |
-| OpenCode 2.6.x | `@opencode/plugin`, `@opencode/client`, `@opencode/theme` 2.6.4 | 0.9.18 | 1.9.17 | 4.1.0 |
-| Kilo CLI 7.9.x | `@kilocode/plugin`, `@kilocode/sdk` 7.9.0 | 0.5.11 | 1.9.12 | none |
 
 Each host's own dev dependencies share one exact version inside its range. Its `@opentui/*` and `solid-js` dev dependencies stay on the versions the host bundles, because the host maps a plugin's imports of them to its own copies, and the OpenCode package's `effect` stays on the version `@opencode/plugin` depends on, for the same reason. Each package's baseline test enforces its pins against the lockfile, so update them only together with the supported range. Core has no dev dependencies, since it imports no package. No host runtime engine restriction is declared.
 

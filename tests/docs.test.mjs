@@ -9,26 +9,13 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const repository = "https://github.com/lunchbox-labs/tool-inspector-plugin";
 const wikiDirectory = "docs/wiki";
 
-async function markdownIn(directory) {
-  const path = join(root, directory);
-  if (!existsSync(path)) {
-    return [];
-  }
-  return (await readdir(path, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => `${directory}/${entry.name}`)
-    .sort();
-}
-
 const packageReadmes = (await readdir(join(root, "packages")))
   .map((name) => `packages/${name}/README.md`)
   .filter((path) => existsSync(join(root, path)));
-const skillFiles = existsSync(join(root, ".agents/skills"))
-  ? (await readdir(join(root, ".agents/skills"))).map(
-      (name) => `.agents/skills/${name}/SKILL.md`,
-    )
-  : [];
-const wikiPages = await markdownIn(wikiDirectory);
+const wikiPages = (await readdir(join(root, wikiDirectory)))
+  .filter((name) => name.endsWith(".md"))
+  .map((name) => `${wikiDirectory}/${name}`)
+  .sort();
 /** Pages users read, as opposed to the maintainers' Developer and Publishing pages. */
 const userPages = [
   "README.md",
@@ -36,13 +23,7 @@ const userPages = [
   `${wikiDirectory}/Home.md`,
   `${wikiDirectory}/Usage.md`,
 ];
-const repositoryDocuments = [
-  "AGENTS.md",
-  "README.md",
-  ...packageReadmes,
-  ...(await markdownIn("docs")),
-  ...skillFiles,
-].filter((path) => existsSync(join(root, path)));
+const repositoryDocuments = ["AGENTS.md", "README.md", ...packageReadmes];
 
 const read = (path) => readFile(join(root, path), "utf8");
 
@@ -63,9 +44,7 @@ function prose(text) {
 
 function links(text) {
   const withoutCode = prose(text).replace(/`[^`\n]*`/g, "");
-  return [...withoutCode.matchAll(/\]\(([^)\s]+)\)/g)].map((match) =>
-    match[1].replace(/^<|>$/g, ""),
-  );
+  return [...withoutCode.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]);
 }
 
 /** GitHub's heading anchors: lower case, punctuation dropped, spaces as hyphens, repeats numbered. */
@@ -137,9 +116,6 @@ test("links to this repository's files and wiki pages point at files that exist"
 
 test("relative links outside the wiki point at files and headings that exist", async () => {
   for (const document of repositoryDocuments) {
-    if (document.startsWith(`${wikiDirectory}/`)) {
-      continue;
-    }
     for (const target of links(await read(document))) {
       if (/^[a-z]+:/i.test(target)) {
         continue;

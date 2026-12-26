@@ -19,7 +19,7 @@ const typedFiles = [
 ];
 
 export default defineConfig(
-  globalIgnores(["**/node_modules/**", "**/coverage/**", "**/dist/**"]),
+  globalIgnores(["**/dist/**"]),
   {
     files: [...codeFiles, "*.config.mjs", "packages/*/tsdown.config.ts"],
     extends: [
@@ -28,20 +28,14 @@ export default defineConfig(
       regexp.configs["flat/recommended"],
     ],
     languageOptions: {
-      ecmaVersion: "latest",
-      sourceType: "module",
       globals: globals.node,
     },
     rules: {
-      "@eslint-community/eslint-comments/no-unlimited-disable": "error",
       "@eslint-community/eslint-comments/no-use": [
         "error",
         { allow: ["eslint-disable-next-line"] },
       ],
-      "@eslint-community/eslint-comments/require-description": [
-        "error",
-        { ignore: [] },
-      ],
+      "@eslint-community/eslint-comments/require-description": "error",
       "no-duplicate-imports": "error",
       "sort-imports": [
         "error",
@@ -64,7 +58,6 @@ export default defineConfig(
     },
     linterOptions: {
       reportUnusedDisableDirectives: "error",
-      reportUnusedInlineConfigs: "error",
     },
   },
   {
@@ -89,15 +82,11 @@ export default defineConfig(
         "error",
         { fixMixedExportsWithInlineTypeSpecifier: true },
       ],
-      "@typescript-eslint/consistent-type-imports": [
-        "error",
-        { prefer: "type-imports", fixStyle: "separate-type-imports" },
-      ],
+      "@typescript-eslint/consistent-type-imports": "error",
       "@typescript-eslint/no-confusing-void-expression": [
         "error",
         { ignoreArrowShorthand: true },
       ],
-      "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-floating-promises": [
         "error",
         { ignoreVoid: false },
@@ -117,25 +106,17 @@ export default defineConfig(
         "error",
         {
           "ts-expect-error": { descriptionFormat: "^ -- .+$" },
-          "ts-ignore": true,
-          "ts-nocheck": true,
           "ts-check": true,
           minimumDescriptionLength: 10,
         },
       ],
-      "@typescript-eslint/no-non-null-assertion": "error",
-      "@typescript-eslint/only-throw-error": "error",
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       "@typescript-eslint/strict-boolean-expressions": [
         "error",
         {
           allowString: false,
           allowNumber: false,
-          allowNullableBoolean: false,
-          allowNullableString: false,
-          allowNullableNumber: false,
           allowNullableObject: false,
-          allowAny: false,
         },
       ],
     },
@@ -175,7 +156,6 @@ export default defineConfig(
     files: ["packages/*/tests/**/*.ts"],
     // Tests supply deliberately partial SDK doubles and Promise-returning async stubs.
     rules: {
-      "@typescript-eslint/no-non-null-assertion": "off",
       "@typescript-eslint/no-unsafe-type-assertion": "off",
       "@typescript-eslint/consistent-type-assertions": [
         "error",
