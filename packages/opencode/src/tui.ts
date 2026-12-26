@@ -1,6 +1,5 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import {
-  type BrowsableTool,
   type DetailSection,
   type ToolAgentAccess,
   type ToolDetail,
@@ -28,7 +27,7 @@ import {
   serverFor,
   serverLabel,
 } from "./mcp-servers.ts";
-import { listedTools, toolInspectorRpc } from "./rpc.ts";
+import { type ListedTool, listedTools, toolInspectorRpc } from "./rpc.ts";
 
 type Context = Plugin.Context;
 type Location = NonNullable<Context["location"]>;
@@ -45,7 +44,6 @@ const toastTitle = "Tool Inspector";
 const otherToolsCategory = "Other tools";
 /** How much of a server's error the toast shows; OpenCode's `/mcps` shows all of it. */
 const errorLength = 80;
-/** The input mode the host is in while any dialog is open. */
 const dialogMode = "modal";
 /**
  * What the host answers when nothing serves the tool list: the server part isn't loaded, or the
@@ -55,20 +53,8 @@ const noAnswerErrors = new Set(["rpc.unavailable", "rpc.method_not_found"]);
 /** Stands in for session rules that couldn't be read; anything but a rule list reads as unknown. */
 const unreadableRules = "unreadable";
 
-interface CatalogTool extends BrowsableTool {
-  /** The permission action the host checks for the tool. */
-  permission: string;
-  /** Whether agents with Code Mode reach the tool through `execute`. */
-  codeMode: boolean;
-  /** Why the server part couldn't describe the input. */
-  inputError: string | undefined;
-  /** The input and description Code Mode presents instead, for a tool that declares them. */
-  codeModeInput: unknown;
-  codeModeInputError: string | undefined;
-  codeModeDescription: string | undefined;
-  /** The namespace the tool is registered under. */
-  namespace: string | undefined;
-  /** The MCP server the tool comes from, if any. */
+interface CatalogTool extends ListedTool {
+  parameters: unknown;
   server: McpServer | undefined;
 }
 
@@ -81,9 +67,7 @@ interface ToolCatalog {
   tools: CatalogTool[];
   /** Works out one tool's access per agent, undefined when the host's agents couldn't be read. */
   access: ((tool: ToolPermission) => ToolAgentAccess) | undefined;
-  /** Why tool details leave out agents. */
   agentsNotice: Notice | undefined;
-  /** Why MCP servers' tools aren't listed or grouped. */
   serversNotice: Notice | undefined;
   /**
    * The listed agents whose rules deny `execute` for every input, which get Code Mode tools as
@@ -151,23 +135,11 @@ async function readTools(
       `${opencodeHost.name} did not return a readable tool list.`,
     );
   }
-  const byId = new Map<string, CatalogTool>();
-  for (const tool of tools) {
-    byId.set(tool.id, {
-      id: tool.id,
-      description: tool.description,
-      parameters: tool.input,
-      permission: tool.permission,
-      codeMode: tool.codeMode,
-      inputError: tool.inputError,
-      codeModeInput: tool.codeModeInput,
-      codeModeInputError: tool.codeModeInputError,
-      codeModeDescription: tool.codeModeDescription,
-      namespace: tool.namespace,
-      server: undefined,
-    });
-  }
-  return [...byId.values()];
+  return tools.map((tool) => ({
+    ...tool,
+    parameters: tool.input,
+    server: undefined,
+  }));
 }
 
 /** Tools outside MCP servers first, then each server's tools under the server's name. */
@@ -240,7 +212,6 @@ async function sessionPermissions(context: Context): Promise<unknown> {
   }
 }
 
-/** The agents whose rules deny `execute` outright, or nothing when the rules can't be read. */
 function agentsDeniedExecute(
   resolveAccess: (tool: ToolPermission) => ToolAgentAccess,
 ): string[] | undefined {
@@ -256,11 +227,8 @@ function agentsDeniedExecute(
     .map((agent) => agent.agent);
 }
 
-function nameList(names: readonly string[]): string {
-  return names.length < 2
-    ? names.join("")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
-}
+// British English, for "a, b and c" without a comma before "and".
+const nameList = new Intl.ListFormat("en-GB");
 
 /** The first line of an error, which for a local server's exit can go on with its stderr. */
 function briefError(error: string): string {
@@ -274,7 +242,6 @@ function briefError(error: string): string {
     : line;
 }
 
-/** Why a server that isn't connected has no tools listed. */
 function notConnected(server: McpServer): string {
   const error = briefError(server.error ?? "");
   switch (server.status) {
@@ -318,7 +285,7 @@ function unlistedServersNotice(
   const retry =
     connecting.length === 0
       ? ""
-      : ` Run /tools again once ${nameList(connecting)} ${connecting.length === 1 ? "has" : "have"} connected.`;
+      : ` Run /tools again once ${nameList.format(connecting)} ${connecting.length === 1 ? "has" : "have"} connected.`;
   const failed = unlisted.some(
     (server) => server.status === "failed" || server.status === "needs_auth",
   );
@@ -328,7 +295,6 @@ function unlistedServersNotice(
   };
 }
 
-/** How agents reach a tool that runs in Code Mode. */
 function codeModeNote(
   deniedExecute: readonly string[] | undefined,
   access: ToolAgentAccess | undefined,
@@ -348,10 +314,9 @@ function codeModeNote(
     return `${how} No agent here gets it as a direct tool.`;
   }
   const one = direct.length === 1;
-  return `${how} ${nameList(direct)} ${one ? "is" : "are"} denied execute and ${one ? "gets" : "get"} it as a direct tool.`;
+  return `${how} ${nameList.format(direct)} ${one ? "is" : "are"} denied execute and ${one ? "gets" : "get"} it as a direct tool.`;
 }
 
-/** The input and description Code Mode presents instead of the tool's own, for a tool that declares them. */
 function codeModeSections(
   tool: CatalogTool,
   inputNotice: string | undefined,
@@ -652,7 +617,7 @@ function registerToolBrowser(context: Context): () => void {
         ...(current === undefined ? {} : { current }),
         options: catalog.tools.map((tool) => {
           const summary = descriptionSummary(tool.description);
-          const footer = inputCountLabel(tool);
+          const footer = inputCountLabel(tool.parameters);
           return {
             title: tool.id,
             value: tool.id,
@@ -793,7 +758,6 @@ function registerToolBrowser(context: Context): () => void {
   };
 }
 
-/** The TUI part: the `/tools` browser, which reads tools through the server part. */
 const tui: Plugin.Definition = {
   id: toolInspectorRpc.id,
   setup: registerToolBrowser,

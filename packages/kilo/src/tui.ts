@@ -14,7 +14,7 @@ import {
   toolDetail,
 } from "@lunchbox-labs/tool-inspector-core";
 import { type AgentInput, createToolAccessResolver } from "./agents.ts";
-import { createDetailViewer } from "./detail-viewer.ts";
+import { type DialogElement, createDetailViewer } from "./detail-viewer.ts";
 import { kiloHost } from "./host.ts";
 import {
   type ChosenModel,
@@ -28,7 +28,6 @@ import {
 
 const toastTitle = "Tool Inspector";
 
-type DialogElement = ReturnType<TuiPluginApi["ui"]["DialogAlert"]>;
 type DialogSize = TuiPluginApi["ui"]["dialog"]["size"];
 type DetailRenderer = (detail: ToolDetail) => DialogElement;
 
@@ -47,14 +46,10 @@ type ToolList = Pick<ToolCatalog, "tools" | "model" | "notice">;
 
 /** Names of connected MCP servers, whose tools the host's tool list leaves out. */
 function connectedMcpServers(api: TuiPluginApi): string[] {
-  try {
-    return api.state
-      .mcp()
-      .filter((server) => server.status === "connected")
-      .map((server) => server.name);
-  } catch {
-    return [];
-  }
+  return api.state
+    .mcp()
+    .filter((server) => server.status === "connected")
+    .map((server) => server.name);
 }
 
 function mcpNotice(servers: readonly string[]): string | undefined {
@@ -82,7 +77,7 @@ async function chooseModel(
       ? undefined
       : sessionModel(api.state.session.messages(sessionId));
   if (fromSession !== undefined) {
-    return { ...fromSession, source: "session" };
+    return { ...fromSession, source: "this session's model" };
   }
   const connectedProviderIds = api.state.provider.map(
     (provider) => provider.id,
@@ -94,7 +89,7 @@ async function chooseModel(
     (connectedProviderIds.length === 0 ||
       connectedProviderIds.includes(configured.providerID))
   ) {
-    return { ...configured, source: "configured" };
+    return { ...configured, source: "configured model" };
   }
   const response = await api.client.config.providers(
     { directory: api.state.path.directory },
@@ -147,21 +142,17 @@ function sessionPermission(api: TuiPluginApi): unknown {
   if (sessionId === undefined) {
     return [];
   }
-  try {
-    let session = api.state.session.get(sessionId);
-    const seen = new Set<string>();
-    while (session?.parentID !== undefined && !seen.has(session.id)) {
-      seen.add(session.id);
-      const parent = api.state.session.get(session.parentID);
-      if (parent === undefined) {
-        break;
-      }
-      session = parent;
+  let session = api.state.session.get(sessionId);
+  const seen = new Set<string>();
+  while (session?.parentID !== undefined && !seen.has(session.id)) {
+    seen.add(session.id);
+    const parent = api.state.session.get(session.parentID);
+    if (parent === undefined) {
+      break;
     }
-    return session?.permission ?? [];
-  } catch {
-    return [];
+    session = parent;
   }
+  return session?.permission ?? [];
 }
 
 function primaryTools(api: TuiPluginApi): unknown {
@@ -408,7 +399,7 @@ function registerToolBrowser(api: TuiPluginApi): void {
             current,
             options: catalog.tools.map((tool) => {
               const summary = descriptionSummary(tool.description);
-              const footer = inputCountLabel(tool);
+              const footer = inputCountLabel(tool.parameters);
               return {
                 title: tool.id,
                 value: tool.id,
@@ -500,7 +491,7 @@ function registerToolBrowser(api: TuiPluginApi): void {
     }
   };
 
-  const unregister = api.keymap.registerLayer({
+  api.keymap.registerLayer({
     commands: [
       {
         name: "tool-inspector.browse",
@@ -518,14 +509,10 @@ function registerToolBrowser(api: TuiPluginApi): void {
       },
     ],
   });
-  const stopWatching = api.event.on("server.instance.disposed", (event) => {
+  api.event.on("server.instance.disposed", (event) => {
     if (event.properties.directory === api.state.path.directory && showing) {
       close();
     }
-  });
-  api.lifecycle.onDispose(() => {
-    unregister();
-    stopWatching();
   });
 }
 
@@ -534,7 +521,6 @@ const tui: TuiPlugin = (api) => {
   return Promise.resolve();
 };
 
-/** The Tool Inspector TUI plugin. */
 const plugin: { id: string; tui: TuiPlugin } = {
   id: "tool-inspector",
   tui,

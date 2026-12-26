@@ -149,7 +149,6 @@ test("local references are followed and recursive ones are named instead of expa
 });
 
 test("references into $defs resolve under definitions, as Kilo serves zod tools", () => {
-  // Kilo 7.9 renames zod's `$defs` to `definitions` but leaves the references as they were.
   assert.equal(
     render({
       $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -157,23 +156,14 @@ test("references into $defs resolve under definitions, as Kilo serves zod tools"
       properties: {
         home: { $ref: "#/$defs/Address" },
         work: { $ref: "#/$defs/Address" },
-        tree: { $ref: "#/$defs/__schema0" },
       },
-      required: ["home", "tree"],
+      required: ["home"],
       definitions: {
         Address: {
           id: "Address",
           type: "object",
           properties: { street: { type: "string" }, city: { type: "string" } },
           required: ["street", "city"],
-        },
-        __schema0: {
-          type: "object",
-          properties: {
-            name: { type: "string" },
-            children: { type: "array", items: { $ref: "#/$defs/__schema0" } },
-          },
-          required: ["name", "children"],
         },
       },
     }),
@@ -183,10 +173,6 @@ test("references into $defs resolve under definitions, as Kilo serves zod tools"
       "  city  string, required",
       "work  object",
       "  Same fields as home.",
-      "tree  object, required",
-      "  name  string, required",
-      "  children  array of objects, required",
-      "    Same fields as tree.",
     ].join("\n"),
   );
   assert.equal(

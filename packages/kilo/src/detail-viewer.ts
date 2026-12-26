@@ -9,9 +9,8 @@ import type {
 // title, footer, gaps and a margin clear of the status bar take the remaining rows.
 const chromeRows = 9;
 
-type DialogElement = ReturnType<TuiPluginApi["ui"]["DialogAlert"]>;
+export type DialogElement = ReturnType<TuiPluginApi["ui"]["DialogAlert"]>;
 
-/** Renders a tool's detail sections in a keyboard-scrollable box inside the host's dialog frame. */
 export async function createDetailViewer(api: TuiPluginApi) {
   // The host supplies its shared runtime; importing this entrypoint stays Node-safe.
   const {

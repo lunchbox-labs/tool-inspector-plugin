@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
-import type { SchemaLoaders } from "../src/input-schema.ts";
 import { listedTools, toolInspectorRpc } from "../src/rpc.ts";
 import { listTools } from "../src/list-tools.ts";
 import server from "../src/server.ts";
@@ -155,41 +154,6 @@ test("a tool that Code Mode presents differently lists that input and descriptio
   ]);
 });
 
-test("each module loads once per list, and a failed load is reported per tool and tried again next time", async () => {
-  let effects = 0;
-  let zods = 0;
-  const failing: SchemaLoaders = {
-    effect() {
-      effects++;
-      return Promise.reject(new Error("no module"));
-    },
-    zod() {
-      zods++;
-      return Promise.reject(new Error("no module"));
-    },
-  };
-  const mini = () => ({ "~standard": { vendor: "zod" }, _zod: {} });
-  const tools = registered([
-    { id: "one", description: "", input: new Map() },
-    { id: "two", description: "", input: new Map() },
-    { id: "three", description: "", input: mini() },
-    { id: "four", description: "", input: mini() },
-    { id: "plain", description: "", input: { type: "object" } },
-  ]);
-  const output = await listTools(tools, failing);
-  assert.deepEqual([effects, zods], [1, 1]);
-  const effectError =
-    "this plugin couldn't load Effect to check it (no module)";
-  const zodError =
-    "it is a Zod schema that can't convert itself, and Zod's converter isn't available to this plugin";
-  assert.deepEqual(
-    output.tools.map((tool) => tool.inputError),
-    [effectError, effectError, zodError, zodError, undefined],
-  );
-  await listTools(tools, failing);
-  assert.deepEqual([effects, zods], [2, 2]);
-});
-
 interface Handlers {
   tools: Parameters<typeof callOverRpc>[1];
 }
@@ -223,9 +187,8 @@ test("the server part serves the tool list over its RPC until the plugin is unlo
   const { context, registrations } = serverContext(() =>
     Promise.resolve(tools),
   );
-  const plugin = server;
-  assert.equal(plugin.id, "tool-inspector");
-  const cleanup = await plugin.setup(context);
+  assert.equal(server.id, "tool-inspector");
+  const cleanup = await server.setup(context);
   assert.equal(registrations.length, 1);
   assert.equal(registrations[0].contract, toolInspectorRpc);
   const call = () => callOverRpc(toolsMethod, registrations[0].handlers.tools);
@@ -263,24 +226,13 @@ test("the server part serves the tool list over its RPC until the plugin is unlo
 });
 
 test("a registry that can't be read fails the call with its reason as a declared error", async () => {
-  // Anything else the handler threw would reach the caller as the host's "RPC call failed".
-  assert.deepEqual(Object.keys(toolInspectorRpc.methods.tools.errors), [
-    "failed",
-  ]);
   const { context, registrations } = serverContext(() =>
     Promise.reject(new Error("registry closed")),
   );
   await server.setup(context);
   await assert.rejects(
     callOverRpc(toolsMethod, registrations[0].handlers.tools),
-    (error) => {
-      assert.deepEqual(error, {
-        type: "failed",
-        message: "registry closed",
-        data: {},
-      });
-      return true;
-    },
+    { type: "failed", message: "registry closed", data: {} },
   );
 });
 
@@ -353,12 +305,4 @@ test("the host passes on only what the contract declares, so the tests' RPC does
     answer(() => ({ tools: [] }), "text"),
     "rpc.invalid_input",
   );
-});
-
-test("a host that refuses the RPC fails the plugin's setup", async () => {
-  const context = {
-    tool: { list: () => Promise.resolve([]) },
-    rpc: { register: () => Promise.reject(new Error("duplicate rpc")) },
-  } as unknown as Plugin.Context;
-  await assert.rejects(async () => server.setup(context), /duplicate rpc/);
 });

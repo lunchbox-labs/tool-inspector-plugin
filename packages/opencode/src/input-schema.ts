@@ -1,6 +1,5 @@
 import { errorText } from "@lunchbox-labs/tool-inspector-core";
 
-/** A tool's input as JSON Schema, or why this plugin couldn't convert it. */
 export type InputSchema =
   { readonly schema: unknown } | { readonly error: string };
 

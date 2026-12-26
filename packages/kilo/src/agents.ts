@@ -1,17 +1,8 @@
 /**
- * Works out which agents may use each tool, following the permission rules
- * Kilo 7.9 applies when it offers tools to a model and when a tool asks for
- * permission.
- *
- * Pass the agents from `client.app.agents()`, then the id of a tool from
- * `client.tool.list({ provider, model })` or `client.tool.ids()`.
- * Each agent's `permission` ruleset already combines the host's defaults, the
- * global `permission` and legacy `tools` settings and the agent's own rules,
- * and disabled agents are already left out. Only permissions are applied here:
- * the host also withholds some tools depending on the model, such as
- * `websearch` without a search provider, and `tool.list` already leaves those
- * out for the model it is given. Kilo also applies input-sensitive guards,
- * saved approvals and hard limits at call time, which these rules don't show.
+ * Works out which agents may use each tool under Kilo 7.9's permission rules. An agent's ruleset
+ * already combines the host's defaults, the global settings and the agent's own rules, and disabled
+ * agents are already left out. What Kilo decides at call time, from the input, saved approvals or
+ * hard limits, isn't covered.
  */
 
 import {

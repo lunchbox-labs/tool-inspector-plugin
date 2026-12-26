@@ -83,10 +83,8 @@ interface Entry {
 
 export interface Server {
   /** The server part's `tools` method, as the host's RPC route would answer. */
-  tools?: (input: unknown, options: RequestOptions) => Promise<unknown>;
-  /** The host's agent list. */
+  tools: (input: unknown, options: RequestOptions) => Promise<unknown>;
   agents?: (input: unknown, options: RequestOptions) => Promise<unknown>;
-  /** The host's MCP server list. */
   mcp?: (input: unknown, options: RequestOptions) => Promise<unknown>;
 }
 
@@ -117,7 +115,6 @@ export interface FakeHost {
   synced: string[];
   route: { current: Route };
   location: { current: { directory: string } | undefined };
-  /** How many handlers listen for an event type. */
   listeners: (type: string) => number;
   emit: (type: string, event: unknown) => void;
   /** Deactivates the plugin, as closing the host or reloading the plugin does. */
@@ -194,15 +191,9 @@ export async function fakeHost(
   };
   const dialog = {
     show(render: () => unknown, onClose?: () => void) {
-      const previous = stack;
-      for (const item of previous) {
-        item.onClose?.();
-      }
-      stack = [];
-      unmount(previous);
+      dialog.clear();
       const entry: Entry = { element: undefined, onClose };
       stack = [entry];
-      size = "medium";
       // The host renders the dialog under an owner that it disposes with the dialog.
       rendering = entry;
       try {
@@ -274,14 +265,7 @@ export async function fakeHost(
     client: {
       rpc: () => ({
         tools: (input: unknown, request: RequestOptions) =>
-          server.tools === undefined
-            ? // The host's answer when no plugin registered the RPC.
-              // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the client rejects with this plain object.
-              Promise.reject({
-                type: "rpc.unavailable",
-                message: "RPC is unavailable: tool-inspector",
-              })
-            : server.tools(input, request),
+          server.tools(input, request),
       }),
       agent: {
         list: (input: unknown, request: RequestOptions) =>

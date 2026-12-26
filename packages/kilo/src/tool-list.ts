@@ -5,18 +5,10 @@ export interface ModelChoice {
   modelID: string;
 }
 
-/** Where the browsed model came from, since the next prompt may use another. */
-export type ModelSource = "session" | "configured" | "provider default";
-
 export interface ChosenModel extends ModelChoice {
-  source: ModelSource;
+  /** Where the browsed model came from, since the next prompt may use another. */
+  source: "this session's model" | "configured model" | "provider default";
 }
-
-const sourceLabels: Record<ModelSource, string> = {
-  session: "this session's model",
-  configured: "configured model",
-  "provider default": "provider default",
-};
 
 /** The host's placeholder for unknown tool calls, never offered to agents as a real tool. */
 const internalToolIds = new Set(["invalid"]);
@@ -25,12 +17,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-export function modelLabel(model: ModelChoice): string {
-  return `${model.providerID}/${model.modelID}`;
-}
-
 export function chosenModelLabel(model: ChosenModel): string {
-  return `${modelLabel(model)} (${sourceLabels[model.source]})`;
+  return `${model.providerID}/${model.modelID} (${model.source})`;
 }
 
 /** The model of the session's latest user message, which the host resolves tools for on the next prompt. */

@@ -1,6 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
 import {
-  type EffectSchemas,
   type SchemaLoaders,
   type ZodConverter,
   inputJsonSchema,
@@ -19,7 +18,6 @@ const importUnbundled = (specifier: string): Promise<unknown> =>
   import(specifier);
 
 const hostLoaders: SchemaLoaders = {
-  /** The host maps a plugin's `effect` import to its own copy, the one its tools' schemas come from. */
   effect: async () => (await import("effect")).Schema,
   async zod() {
     const module = await importUnbundled("zod/v4/core");
@@ -45,19 +43,9 @@ function field(value: unknown, key: string): unknown {
     : undefined;
 }
 
-/** The registered tools as the `tools` method returns them, each with its input as JSON Schema. */
 export async function listTools(
   registered: readonly RegisteredTool[],
-  loaders: SchemaLoaders = hostLoaders,
 ): Promise<ToolsOutput> {
-  // One load per call: a failure is reported on each tool that needed the module, and the next
-  // call tries again.
-  let effect: Promise<EffectSchemas> | undefined;
-  let zod: Promise<ZodConverter> | undefined;
-  const once: SchemaLoaders = {
-    effect: () => (effect ??= loaders.effect()),
-    zod: () => (zod ??= loaders.zod()),
-  };
   const tools: ListedTool[] = [];
   for (const tool of registered) {
     // A JavaScript plugin can register a tool with options of any type, and one wrong value
@@ -66,13 +54,13 @@ export async function listTools(
     const permission = field(options, "permission");
     const codeMode = field(options, "codemode");
     const namespace = field(options, "namespace");
-    const input = await inputJsonSchema(tool.input, once);
+    const input = await inputJsonSchema(tool.input, hostLoaders);
     // Code Mode can present a tool with an input and a description of its own.
     const codeModeInput: unknown = field(codeMode, "input");
     const override =
       codeModeInput === undefined || codeModeInput === null
         ? undefined
-        : await inputJsonSchema(codeModeInput, once);
+        : await inputJsonSchema(codeModeInput, hostLoaders);
     const codeModeDescription = field(codeMode, "description");
     tools.push({
       id: tool.id,

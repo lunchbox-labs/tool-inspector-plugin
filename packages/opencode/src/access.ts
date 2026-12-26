@@ -27,7 +27,6 @@ import {
 
 export interface ToolPermission {
   readonly id: string;
-  /** The action the host checks for the tool, such as `edit` for `write`. */
   readonly permission: string;
 }
 

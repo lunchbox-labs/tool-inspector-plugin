@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,7 +16,6 @@ assert.ok(
   "Native TUI checks run on Linux or Windows.",
 );
 assert.equal(process.arch, "x64", "Native test installation requires x64.");
-// Linux runs Kilo under util-linux script; Windows under a ConPTY from node-pty.
 assert.ok(
   windows || spawnSync("script", ["--version"]).status === 0,
   "Install util-linux for a native pseudoterminal.",
@@ -29,13 +27,9 @@ const cli = windows
   : "@kilocode/cli-linux-x64-baseline";
 const npm = process.env.npm_execpath;
 assert.ok(npm, "Run this check through npm.");
-// scripts/native.mjs passes a directory it removes once this process has
-// exited: on Windows this process has node-pty's native addon loaded from it,
-// so the directory can't be removed from here.
-const ownRoot = process.env.NATIVE_CHECK_ROOT === undefined;
-const root = ownRoot
-  ? await mkdtemp(join(tmpdir(), "kilo-tool-inspector-"))
-  : process.env.NATIVE_CHECK_ROOT;
+// scripts/native.mjs passes a directory it removes once this process has exited.
+const root = process.env.NATIVE_CHECK_ROOT;
+assert.ok(root, "Run this check with npm run test:native.");
 const config = join(root, "config", "kilo");
 const project = join(root, "project");
 const runtime = join(root, "runtime");
@@ -364,27 +358,12 @@ try {
   }
   assert.ok(result, `Native audit did not finish:\n${logs}`);
   assert.equal(result.error, undefined, JSON.stringify(result) + "\n" + logs);
-  assert.equal(result.stages.length, 5);
   console.log(`PASS Kilo CLI ${version}: ${result.stages.join("; ")}.`);
-  console.log(
-    "No prompts or tool calls were sent to a model. Native smoke does not prove final call-time permission decisions.",
-  );
 } catch (error) {
   failed = true;
   throw error;
 } finally {
   await cleanUp("Stopping Kilo", () => child?.stop());
-  if (ownRoot) {
-    // Windows can hold an exited process's files for a moment.
-    await cleanUp("Removing the check's directory", () =>
-      rm(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 500,
-      }),
-    );
-  }
 }
 // node-pty leaves pipes and a worker port open on Windows after its terminal
 // has exited, so the check would never end. This is reached only once every

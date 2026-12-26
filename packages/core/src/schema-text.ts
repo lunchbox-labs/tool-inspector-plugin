@@ -5,7 +5,6 @@ export interface TextSegment {
   tone: TextTone;
 }
 
-/** A line of rendered text, split into toned segments so the viewer can colour names and types. */
 export type TextLine = TextSegment[];
 
 type JsonObject = Record<string, unknown>;
@@ -32,11 +31,9 @@ const maximumReferenceLookups = 50_000;
  */
 const maximumEntries = 2_000_000;
 
-/** Thrown when a schema would take more lines, text or work than a detail view allows. */
 class SchemaTooLarge extends Error {}
 
 interface Rendering {
-  /** The host's name, for notes about what it reported. */
   hostName: string;
   root: JsonObject;
   lines: TextLine[];
@@ -45,7 +42,6 @@ interface Rendering {
   remainingCharacters: number;
   /** Where each shared definition's fields were listed, by its reference. */
   listedDefinitions: Map<string, DefinitionListing>;
-  /** How often the depth limit has cut a listing or type short. */
   depthCutoffs: number;
   /** The first field that refers to each definition, by its reference. */
   typedFields: Map<string, string>;
@@ -69,7 +65,6 @@ function shortened(text: string, maximumLength: number): string {
     : text;
 }
 
-/** Keeps a line within the line length, ending a cut line with "…". */
 function fittedLine(line: TextLine): TextLine {
   let remaining = maximumLineLength;
   const fitted: TextLine = [];
@@ -143,7 +138,6 @@ function literal(value: unknown): string {
   return objectText(value);
 }
 
-/** Names the first few values, leaving out repeated names, then counts the rest. */
 function namedValues(
   values: readonly unknown[],
   name: (value: unknown) => string,
@@ -173,7 +167,7 @@ function plain(text: string): TextSegment {
   return { text, tone: "plain" };
 }
 
-function muted(text: string): TextSegment {
+export function muted(text: string): TextSegment {
   return { text, tone: "muted" };
 }
 
@@ -227,7 +221,6 @@ interface Resolved {
   definition?: string;
   /** The reference that points back into a definition being expanded, if this node is one. */
   recursiveReference?: string;
-  /** The reference that names nothing in the schema, if this node has one. */
   unresolvedReference?: string;
   /** Whether resolving stopped because definitions referred onward too many times. */
   chainTooLong?: boolean;
@@ -509,12 +502,10 @@ function foldedFields(inherited: Inheritance, rendering: Rendering): Fields {
         countEntries(rendering, Object.keys(fields.properties).length);
         Object.assign(properties, fields.properties);
       }
-      if (Array.isArray(fields.required)) {
-        const names: unknown[] = fields.required;
-        countEntries(rendering, names.length);
-        for (const name of names) {
-          required.add(name);
-        }
+      const names = nonEmptyList(fields.required) ?? [];
+      countEntries(rendering, names.length);
+      for (const name of names) {
+        required.add(name);
       }
     }
     inherited.folded = { properties, required: [...required] };
@@ -543,7 +534,6 @@ const ownType = remembered((schema: JsonObject): string | undefined => {
   return types.size === 1 ? only : undefined;
 });
 
-/** Names a reference back into a definition being expanded. */
 function recursiveTypeName(reference: string, rendering: Rendering): string {
   const name = referenceName(reference, rendering);
   // Generated names, such as zod's `__schema0` for a recursive schema, mean nothing to users.
@@ -722,7 +712,6 @@ function constraintNotes(node: JsonObject): string[] {
   return notes;
 }
 
-/** An object schema to list fields from, and the shared definition it is, if any. */
 interface FieldSource {
   node: JsonObject;
   visiting: ReadonlySet<string>;
@@ -858,10 +847,6 @@ function objectUnion(
 
 const distinctNames = remembered((names: unknown[]) => new Set(names));
 
-/**
- * Lists an object schema's properties, then each option of a union beside them, indented by
- * depth.
- */
 function writeProperties(
   rendering: Rendering,
   objectSchema: JsonObject,
@@ -874,19 +859,11 @@ function writeProperties(
     write(rendering, [plain(`${indentText(depth)}…`)]);
     return;
   }
-  /**
-   * Lists a field's or option's own fields one level deeper, or, for a shared definition already
-   * listed, where its fields are.
-   */
-  const writeListedAt = (listing: DefinitionListing | undefined): boolean => {
-    if (listing === undefined) {
-      return false;
-    }
+  const writeListedAt = (listing: DefinitionListing) => {
     write(rendering, [
       plain(indentText(depth + 1)),
       muted(`Same fields as ${listing.path}.`),
     ]);
-    return true;
   };
   const listingOf = (definition: string | undefined) =>
     definition === undefined
@@ -895,11 +872,8 @@ function writeProperties(
   const writeFields = (source: FieldSource, sourcePath: string) => {
     const { definition } = source;
     const earlier = listingOf(definition);
-    if (
-      earlier !== undefined &&
-      (!earlier.cut || depth + 1 >= earlier.depth) &&
-      writeListedAt(earlier)
-    ) {
+    if (earlier !== undefined && (!earlier.cut || depth + 1 >= earlier.depth)) {
+      writeListedAt(earlier);
       return;
     }
     // Recorded before listing, so references back into it from inside say where it is.
@@ -930,7 +904,6 @@ function writeProperties(
     }
   };
   const alternatives = variants(objectSchema);
-  // Options are listed only when at least one says more than "object".
   const listedOptions =
     alternatives?.some((variant) =>
       informativeVariant(variant, rendering, visiting),
@@ -942,44 +915,41 @@ function writeProperties(
   const properties = isObject(fields.properties)
     ? Object.entries(fields.properties)
     : [];
-  if (properties.length > 0) {
-    const required = distinctNames(nonEmptyList(fields.required) ?? []);
-    for (const [name, property] of properties) {
-      const fieldPath = path === "" ? name : `${path}.${name}`;
-      const fieldReference =
-        isObject(property) && typeof property.$ref === "string"
-          ? knownTarget(rendering, property.$ref)?.reference
-          : undefined;
-      if (
-        fieldReference !== undefined &&
-        !rendering.typedFields.has(fieldReference)
-      ) {
-        rendering.typedFields.set(fieldReference, fieldPath);
-      }
-      const resolved = isObject(property)
-        ? resolveReference(property, rendering, visiting).node
-        : {};
-      const details = [
-        typeName(property, rendering, visiting, depth),
-        ...(required.has(name) ? ["required"] : []),
-        ...constraintNotes(resolved),
-      ];
-      write(rendering, [
-        plain(indentText(depth)),
-        { text: name, tone: "name" },
-        muted(`  ${details.join(", ")}`),
-      ]);
-      writeDescription(rendering, resolved.description, depth + 1);
-      const fields = isObject(property)
-        ? (nestedObject(property, rendering, visiting) ??
-          objectUnion(property, rendering, visiting))
+  const required = distinctNames(nonEmptyList(fields.required) ?? []);
+  for (const [name, property] of properties) {
+    const fieldPath = path === "" ? name : `${path}.${name}`;
+    const node = isObject(property) ? property : {};
+    const fieldReference =
+      typeof node.$ref === "string"
+        ? knownTarget(rendering, node.$ref)?.reference
         : undefined;
-      if (fields !== undefined) {
-        writeFields(fields, fieldPath);
-      } else if (isObject(property)) {
-        writeListedAt(
-          listingOf(recursiveDefinition(property, rendering, visiting)),
-        );
+    if (
+      fieldReference !== undefined &&
+      !rendering.typedFields.has(fieldReference)
+    ) {
+      rendering.typedFields.set(fieldReference, fieldPath);
+    }
+    const resolved = resolveReference(node, rendering, visiting).node;
+    const details = [
+      typeName(property, rendering, visiting, depth),
+      ...(required.has(name) ? ["required"] : []),
+      ...constraintNotes(resolved),
+    ];
+    write(rendering, [
+      plain(indentText(depth)),
+      { text: name, tone: "name" },
+      muted(`  ${details.join(", ")}`),
+    ]);
+    writeDescription(rendering, resolved.description, depth + 1);
+    const fields =
+      nestedObject(node, rendering, visiting) ??
+      objectUnion(node, rendering, visiting);
+    if (fields !== undefined) {
+      writeFields(fields, fieldPath);
+    } else {
+      const listing = listingOf(recursiveDefinition(node, rendering, visiting));
+      if (listing !== undefined) {
+        writeListedAt(listing);
       }
     }
   }
@@ -1014,22 +984,14 @@ function writeProperties(
   });
 }
 
-function rawSchemaLines(hostName: string, schema: JsonObject): TextLine[] {
+function rawSchemaLines({ hostName, root }: Rendering): TextLine[] {
+  const lines = JSON.stringify(root, undefined, indentWidth).split("\n");
+  const shown = lines.slice(0, maximumLines - 1);
+  const hidden = lines.length - shown.length;
   return [
     [muted(`${hostName} reported this input schema:`)],
-    ...JSON.stringify(schema, undefined, indentWidth)
-      .split("\n")
-      .map((line) => fittedLine([muted(line)])),
-  ];
-}
-
-function capped(lines: TextLine[]): TextLine[] {
-  if (lines.length <= maximumLines) {
-    return lines;
-  }
-  return [
-    ...lines.slice(0, maximumLines),
-    [muted(`… ${lines.length - maximumLines} more lines not shown.`)],
+    ...shown.map((line) => fittedLine([muted(line)])),
+    ...(hidden > 0 ? [[muted(`… ${hidden} more lines not shown.`)]] : []),
   ];
 }
 
@@ -1056,7 +1018,7 @@ function rootLines(rendering: Rendering, schema: JsonObject): TextLine[] {
   if (type === "object" || type === "any") {
     return alternatives !== undefined ||
       nonEmptyList(resolved.allOf) !== undefined
-      ? capped(rawSchemaLines(rendering.hostName, schema))
+      ? rawSchemaLines(rendering)
       : [[muted("Takes no input.")]];
   }
   return [fittedLine([plain("Input is "), { text: type, tone: "name" }])];
@@ -1094,7 +1056,7 @@ export function schemaLines(schema: unknown, hostName: string): TextLine[] {
         [muted("… Schema too large to show in full.")],
       ];
     }
-    return capped(rawSchemaLines(rendering.hostName, schema));
+    return rawSchemaLines(rendering);
   }
 }
 

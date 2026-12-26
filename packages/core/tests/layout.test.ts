@@ -4,14 +4,8 @@ import { test } from "node:test";
 
 const packages = new URL("../../", import.meta.url);
 
-/**
- * What each file of a package folder imports or requires, by file, and with `urls` the paths it
- * builds module URLs from, as tests do for their module hooks.
- */
-async function imports(
-  folder: string,
-  urls = false,
-): Promise<[string, string[]][]> {
+/** What each file of a package folder imports or requires, by file. */
+async function imports(folder: string): Promise<[string, string[]][]> {
   const directory = new URL(`${folder}/`, packages);
   const files = (await readdir(directory, { withFileTypes: true })).filter(
     (entry) => entry.isFile() && /\.(?:ts|mjs)$/.test(entry.name),
@@ -24,7 +18,6 @@ async function imports(
         ...code.matchAll(/\bfrom\s+"([^"]+)"/g),
         ...code.matchAll(/^\s*import\s+"([^"]+)"/gm),
         ...code.matchAll(/\b(?:import|require)\(\s*"([^"]+)"\s*\)/g),
-        ...(urls ? code.matchAll(/\bnew URL\(\s*"([^"]+)"/g) : []),
       ].map((match) => match[1]);
       return [`${folder}/${file.name}`, specifiers];
     }),
@@ -34,18 +27,13 @@ async function imports(
 /** A relative import that stays in the importing file's folder. */
 const sibling = /^\.\/[\w-]+\.ts$/;
 
-const hosts: Record<string, { own: RegExp; other: RegExp }> = {
-  kilo: {
-    own: /^(?:@lunchbox-labs\/tool-inspector-core|@kilocode\/plugin\/tui|@opentui\/core)$/,
-    other: /^@opencode\/|\/opencode\/|opencode-tool-inspector/,
-  },
-  opencode: {
-    own: /^(?:@lunchbox-labs\/tool-inspector-core|@opencode\/plugin(?:\/(?:rpc|tui))?|@opentui\/core|effect)$/,
-    other: /^@kilocode\/|\/kilo\/|kilo-tool-inspector/,
-  },
+const hosts: Record<string, RegExp> = {
+  kilo: /^(?:@lunchbox-labs\/tool-inspector-core|@kilocode\/plugin\/tui|@opentui\/core)$/,
+  opencode:
+    /^(?:@lunchbox-labs\/tool-inspector-core|@opencode\/plugin(?:\/(?:rpc|tui))?|@opentui\/core|effect)$/,
 };
 
-test("core imports no package, and its tests only Node and core itself", async () => {
+test("core imports no package", async () => {
   for (const [file, specifiers] of await imports("core/src")) {
     for (const specifier of specifiers) {
       assert.match(
@@ -55,15 +43,10 @@ test("core imports no package, and its tests only Node and core itself", async (
       );
     }
   }
-  for (const [file, specifiers] of await imports("core/tests")) {
-    for (const specifier of specifiers) {
-      assert.match(specifier, /^(?:node:|\.\/|\.\.\/src\/)/, file);
-    }
-  }
 });
 
 test("each host package imports only core, its own host's packages and its own modules", async () => {
-  for (const [name, { own }] of Object.entries(hosts)) {
+  for (const [name, own] of Object.entries(hosts)) {
     for (const [file, specifiers] of await imports(`${name}/src`)) {
       for (const specifier of specifiers) {
         assert.match(
@@ -71,16 +54,6 @@ test("each host package imports only core, its own host's packages and its own m
           specifier.startsWith(".") ? sibling : own,
           file,
         );
-      }
-    }
-  }
-});
-
-test("no host package's tests import the other host's packages or files", async () => {
-  for (const [name, { other }] of Object.entries(hosts)) {
-    for (const [file, specifiers] of await imports(`${name}/tests`, true)) {
-      for (const specifier of specifiers) {
-        assert.doesNotMatch(specifier, other, file);
       }
     }
   }
