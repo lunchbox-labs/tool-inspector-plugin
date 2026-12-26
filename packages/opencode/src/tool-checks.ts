@@ -1,7 +1,8 @@
 /**
  * What each of OpenCode 2.6's own tools asks permission for when it's called, by tool id. The
  * registry gives only the permission a tool is withheld under, so this follows the tools' source
- * (upstream `packages/core/src/tool`, `packages/core/src/automation` and `packages/plugin-browser`).
+ * (upstream `packages/core/src/tool`, `packages/core/src/automation`, `packages/core/src/plugin` and
+ * `packages/plugin-browser`).
  */
 
 import type { ToolCheck } from "@lunchbox-labs/tool-inspector-core";
@@ -38,7 +39,7 @@ const directoryOnly: ToolCheck = {
 const scheduledWork: ToolCheck = {
   asksAbout: "nothing",
   notes: [
-    "What it schedules is checked instead: a command as shell, a script as execute and the tools it uses, a subagent as subagent, and an MCP event as opencode_watch_mcp_event.",
+    "What it schedules is checked instead: a command as shell, a script as execute and the tools it uses, a subagent as subagent, and an MCP event as opencode_watch_mcp_event. A prompt to a session isn't checked.",
   ],
 };
 const publishedArtifact: ToolCheck = {
@@ -97,6 +98,10 @@ const toolChecks: Readonly<Record<string, ToolCheck>> = {
   automation_delete: nothing,
   cancel: nothing,
   classify: nothing,
+  console_watch_events: nothing,
+  console_watch_unwatch: nothing,
+  console_watch_watch: nothing,
+  console_watch_watches: nothing,
   machine_list: nothing,
   machine_unforward: nothing,
   opencode_artifact_read: nothing,
@@ -110,6 +115,7 @@ const toolChecks: Readonly<Record<string, ToolCheck>> = {
   opencode_session_search: nothing,
   opencode_worktree_create: nothing,
   opencode_worktree_list: nothing,
+  structured_output: nothing,
   wait: nothing,
 };
 

@@ -109,10 +109,11 @@ test("a tool that never asks is allowed unless a rule withholds it", () => {
   }
 });
 
-test("MCP tools and question are checked against *, so rules for particular inputs don't count", () => {
+test("MCP tools, question and todowrite are checked against *, so rules for particular inputs don't count", () => {
   for (const tool of [
     { id: "github_search", permission: "github_search", server: github },
     { id: "question", permission: "question" },
+    { id: "todowrite", permission: "todowrite" },
   ]) {
     const decision = (...permissions: unknown[]) => {
       const { access, exceptions, offeredToModel } = accessFor(tool, {
@@ -136,6 +137,17 @@ test("MCP tools and question are checked against *, so rules for particular inpu
     ]);
     assert.deepEqual(decision(rule(tool.id, "allow", "x")), ["ask", [], true]);
   }
+});
+
+test("tools that share the browser permission are matched against their operation", () => {
+  const { access, exceptions } = accessFor(
+    { id: "browser_tabs_open", permission: "browser" },
+    { permissions: [rule("*", "allow"), rule("browser", "ask", "tabs.open")] },
+  );
+  assert.deepEqual(
+    [access, exceptions],
+    ["allow", [{ pattern: "tabs.open", access: "ask" }]],
+  );
 });
 
 test("a built-in tool isn't taken for an MCP tool when a server shares its namespace", () => {

@@ -419,25 +419,30 @@ test("a tool that never asks is allowed unless a rule withholds it", () => {
 });
 
 test("a tool that always asks about * ignores rules for particular inputs", () => {
-  const access = accessFor("lsp", [
-    {
-      name: "narrowDeny",
-      mode: "primary",
-      permission: [rule("lsp", "allow"), rule("lsp", "deny", "secrets/**")],
-    },
-    {
-      name: "narrowAllow",
-      mode: "primary",
-      permission: [rule("lsp", "deny"), rule("lsp", "allow", "src/**")],
-    },
-  ]);
-  assert.deepEqual(
-    Object.values(access).map(({ access, exceptions }) => [access, exceptions]),
-    [
-      ["allow", []],
-      ["deny", []],
-    ],
-  );
+  for (const tool of ["lsp", "todowrite", "board_post"]) {
+    const access = accessFor(tool, [
+      {
+        name: "narrowDeny",
+        mode: "primary",
+        permission: [rule(tool, "allow"), rule(tool, "deny", "secrets/**")],
+      },
+      {
+        name: "narrowAllow",
+        mode: "primary",
+        permission: [rule(tool, "deny"), rule(tool, "allow", "src/**")],
+      },
+    ]);
+    assert.deepEqual(
+      Object.values(access).map(({ access, exceptions }) => [
+        access,
+        exceptions,
+      ]),
+      [
+        ["allow", []],
+        ["deny", []],
+      ],
+    );
+  }
 });
 
 test("a tool stays offered to the model unless its last rule denies every input", () => {

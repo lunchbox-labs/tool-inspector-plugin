@@ -80,6 +80,22 @@ test("only tools that take paths say how paths outside the project are checked",
   );
 });
 
+test("a tool checked under other permissions than its own names them", () => {
+  const build = { id: "build", mode: "primary", permissions: [allowAll] };
+  for (const [id, never, permissions] of [
+    ["automation_create", true, ["shell", "execute", "subagent"]],
+    ["opencode_artifact_create", true, ["read", "artifact_publish"]],
+    ["machine_copy", true, ["read", "edit", "external_directory"]],
+    ["generate_image", false, ["edit", "read", "webfetch"]],
+  ] as const) {
+    const text = render({ id }, [build]);
+    assert.equal(text.includes(neverAsks), never, id);
+    for (const permission of permissions) {
+      assert.match(text, new RegExp(`\\b${permission}\\b`), id);
+    }
+  }
+});
+
 test("a tool that never asks, or that can't be told, says when its rules apply", () => {
   const cautious = {
     id: "build",
