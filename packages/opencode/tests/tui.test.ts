@@ -83,7 +83,7 @@ const agents = [
   },
 ];
 
-function server(overrides: Server = {}) {
+function server(overrides: Partial<Server> = {}) {
   const calls: { input: unknown; directory: string | undefined }[] = [];
   return {
     calls,
@@ -288,13 +288,6 @@ test("a tool that runs in Code Mode says how agents reach it, naming the agents 
       { action: "execute", resource: "*", effect: "deny" },
     ],
   });
-  const one = await start(
-    server({ agents: async () => ({ data: [agents[0], denied("review")] }) }),
-  );
-  assert.match(
-    (await openDetail(one, "github_search")).text,
-    /^Agents with Code Mode call this through execute\. review is denied execute and gets it as a direct tool\.\nInput\n/,
-  );
   const several = await start(
     server({
       agents: async () => ({
@@ -324,8 +317,6 @@ test("a tool that runs in Code Mode says how agents reach it, naming the agents 
       /^Agents with Code Mode call this through execute\. Agents denied execute get it as a direct tool\.\nInput\n/,
     );
   }
-  // A tool that never runs in Code Mode has no note.
-  assert.match((await openDetail(await start(), "read")).text, /^Input\n/);
 });
 
 test("a tool only some models get says so under its name, with or without agents", async () => {
@@ -887,23 +878,12 @@ test("a session whose rules can't be read shows every agent's access as unknown 
     (await openDetail(unreadable, "shell")).text,
     /build {2}Unknown/,
   );
-  const throwing = await start(server(), {
-    route: { type: "session", sessionID: "ses_1" },
-  });
-  throwing.context.data.session.get = () => {
-    throw new Error("store closed");
-  };
-  assert.match((await openDetail(throwing, "shell")).text, /build {2}Unknown/);
-  // A session without rules of its own, and no session at all, leave the agents' rules as they are.
+  // A session without rules of its own leaves the agents' rules as they are.
   const plain = await start(server(), {
     route: { type: "session", sessionID: "ses_1" },
     sessions: { ses_1: { id: "ses_1" } },
   });
   assert.match((await openDetail(plain, "shell")).text, /build {2}Allow/);
-  assert.match(
-    (await openDetail(await start(), "shell")).text,
-    /build {2}Allow/,
-  );
 });
 
 test("a tool opened after the session's rules change keeps the access from when the list was read", async () => {

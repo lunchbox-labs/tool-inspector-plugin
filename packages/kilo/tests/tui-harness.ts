@@ -62,7 +62,6 @@ export interface FakeHost {
   toasts: { variant?: string; message: string }[];
   route: { name: string; params?: Record<string, unknown> };
   emit: (type: string, event: unknown) => void;
-  abort: () => void;
   settle: () => Promise<void>;
 }
 
@@ -77,7 +76,6 @@ export function fakeHost(
     sessions?: Record<string, Record<string, unknown>>;
   } = {},
 ): FakeHost {
-  const controller = new AbortController();
   const renderer = Object.assign(new EventEmitter(), { height: 40 });
   let current: { render: () => unknown; onClose?: () => void } | undefined;
   const commands: RegisteredCommand[] = [];
@@ -91,15 +89,7 @@ export function fakeHost(
   };
   const api = {
     renderer,
-    theme: {
-      current: {
-        text: "text",
-        textMuted: "muted",
-        accent: "accent",
-        border: "border",
-        backgroundElement: "element",
-      },
-    },
+    theme: { current: {} },
     route: {
       get current() {
         return route;
@@ -117,8 +107,7 @@ export function fakeHost(
     },
     client,
     lifecycle: {
-      signal: controller.signal,
-      onDispose: () => () => {},
+      signal: new AbortController().signal,
     },
     keymap: {
       registerLayer(layer: { commands?: RegisteredCommand[] }) {
@@ -180,11 +169,8 @@ export function fakeHost(
       return element;
     },
     async escape() {
-      const closing = current;
-      closing?.onClose?.();
-      if (current === closing) {
-        current = undefined;
-      }
+      current?.onClose?.();
+      current = undefined;
       await settle();
     },
     emit(type, event) {
@@ -192,7 +178,6 @@ export function fakeHost(
         handler(event);
       }
     },
-    abort: () => controller.abort(),
     settle,
   };
 }

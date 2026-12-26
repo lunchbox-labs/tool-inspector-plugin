@@ -1,14 +1,6 @@
 name: Release
-# Run by hand on main. The run releases the version the OpenCode and Kilo
-# packages share: it refuses a version that already has a tag or either
-# package on npm, publishes the verified tarballs to npm, then creates the
-# v<version> tag and a published GitHub release with the tarballs attached.
-# Core is private and bundled into both packages, so it is never packed or
-# published.
 # Check is not part of the run: start Release once Check has passed on the
-# release commit's push to main. Unless the publish input is checked, the run
-# stops after Verify and keeps the verified tarballs only as the run's release
-# artifact.
+# release commit's push to main.
 on:
   workflow_dispatch:
     inputs:
@@ -29,7 +21,6 @@ defaults:
   run:
     shell: bash
 
-# One release runs at a time, and a run in progress is never cancelled.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -37,9 +28,7 @@ concurrency:
 jobs:
   version:
     name: Release version
-    if: >-
-      github.repository == 'lunchbox-labs/tool-inspector-plugin' &&
-      github.event_name == 'workflow_dispatch'
+    if: github.repository == 'lunchbox-labs/tool-inspector-plugin'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # A job's summary shows on the run page once the job ends, so this short
@@ -103,25 +92,17 @@ jobs:
   verify:
     name: Verify
     needs: [version]
-    if: >-
-      github.repository == 'lunchbox-labs/tool-inspector-plugin' &&
-      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       access: ${{ steps.release.outputs.access }}
       names: ${{ steps.release.outputs.names }}
-      tag: ${{ needs.version.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Keep provenance aligned with the triggering commit
-        env:
-          WORKFLOW_COMMIT: ${{ github.sha }}
-        run: test "$(git rev-parse HEAD)" = "$WORKFLOW_COMMIT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
@@ -199,7 +180,6 @@ jobs:
         with:
           name: release
           path: release/
-          if-no-files-found: error
           retention-days: 3
 
   publish:
@@ -235,10 +215,6 @@ jobs:
           NPM_VERSION: ${{ needs.verify.outputs.version }}
           # This repository and npm packages are public.
           NPM_CONFIG_PROVENANCE: "true"
-        # Publishes the OpenCode package, then the Kilo package. Re-running this
-        # job after a partial or full publication skips each package whose
-        # registry copy is this exact tarball, and stops at one whose registry
-        # copy is another tarball.
         run: |
           sha256sum --check SHA256SUMS
           for package in $NPM_PACKAGES; do
@@ -264,7 +240,7 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [verify, publish]
+    needs: [version, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -282,9 +258,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          LATEST: ${{ !inputs.prerelease }}
           PRERELEASE: ${{ inputs.prerelease }}
           RELEASE_COMMIT: ${{ github.sha }}
-          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         # Re-running this job finishes an earlier attempt: it accepts the tag
         # only on the release commit, publishes a draft left for the tag with
         # the packages attached, and leaves a published release as it is.
@@ -304,11 +281,7 @@ jobs:
           releases="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == env.RELEASE_TAG) | "\(.draft)\t\(.html_url)\t\([.assets[].name] | join(" "))"')"
           published_url="$(awk -F '\t' '$1 == "false" { print $2; exit }' <<<"$releases")"
           draft_url="$(awk -F '\t' '$1 == "true" { print $2; exit }' <<<"$releases")"
-          latest=true
-          if [ "$PRERELEASE" = true ]; then
-            latest=false
-          fi
-          flags=(--title "$RELEASE_TAG" --prerelease="$PRERELEASE" --latest="$latest")
+          flags=(--title "$RELEASE_TAG" --prerelease="$PRERELEASE" --latest="$LATEST")
           attached=true
           if [ -n "$published_url" ]; then
             assets="$(awk -F '\t' '$1 == "false" { print $3; exit }' <<<"$releases")"
@@ -342,7 +315,7 @@ jobs:
         continue-on-error: true
         env:
           RELEASE_ATTACHED: ${{ steps.release.outputs.attached }}
-          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
           RELEASE_URL: ${{ steps.release.outputs.url }}
         run: |
           {

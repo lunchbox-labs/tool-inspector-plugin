@@ -1,7 +1,7 @@
 import { agentAccessLines } from "./agent-text.ts";
 import type { ToolAgentAccess } from "./access.ts";
 import type { Host } from "./host.ts";
-import { type TextLine, linesText, schemaLines } from "./schema-text.ts";
+import { type TextLine, linesText, muted, schemaLines } from "./schema-text.ts";
 import type { BrowsableTool } from "./tools.ts";
 
 export interface DetailSection {
@@ -15,11 +15,6 @@ export interface ToolDetail {
   sections: DetailSection[];
 }
 
-function muted(text: string): TextLine[] {
-  return [[{ text, tone: "muted" }]];
-}
-
-/** A text as plain lines, without the whitespace around it. */
 export function textLines(text: string): TextLine[] {
   return text
     .trim()
@@ -47,9 +42,9 @@ export function toolDetail(
         heading: "Input",
         lines:
           inputNotice !== undefined
-            ? muted(inputNotice)
+            ? [[muted(inputNotice)]]
             : tool.description === undefined && tool.parameters === undefined
-              ? muted(detailsMissing)
+              ? [[muted(detailsMissing)]]
               : schemaLines(tool.parameters, host.name),
       },
       ...(access === undefined
@@ -59,9 +54,9 @@ export function toolDetail(
         heading: "Description",
         lines:
           tool.description === undefined
-            ? muted(detailsMissing)
+            ? [[muted(detailsMissing)]]
             : tool.description.trim() === ""
-              ? muted("No description.")
+              ? [[muted("No description.")]]
               : textLines(tool.description),
       },
     ],

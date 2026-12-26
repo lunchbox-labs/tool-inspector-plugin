@@ -1,4 +1,3 @@
-// What the host packages share. Nothing here imports a host package or reads a host's plugin API.
 export {
   type AgentToolAccess,
   type PermissionAction,
@@ -14,7 +13,7 @@ export {
 } from "./access.ts";
 export { agentAccessLines } from "./agent-text.ts";
 export { errorText } from "./errors.ts";
-export type { AccessNotes, Host } from "./host.ts";
+export type { Host } from "./host.ts";
 export {
   type TextLine,
   type TextTone,

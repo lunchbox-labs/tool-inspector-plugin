@@ -22,8 +22,4 @@ A tool's detail shows each agent's access under its configured permission rules 
 
 ## Documentation
 
-The [wiki](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki) has the full guides:
-
-- [Usage](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Usage): which tools are listed, what the list can't tell you and how input schemas are shown.
-- [Agent access](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Usage#agent-access): how a tool's detail shows each agent's access.
-- [Developer](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Developer): development, the RPC other plugins can call, compatibility testing and publishing.
+The wiki has the full guides: [Usage](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Usage) covers which tools are listed, input schemas and agent access, and [Developer](https://github.com/lunchbox-labs/tool-inspector-plugin/wiki/Developer) covers development, compatibility testing and the RPC other plugins can call.

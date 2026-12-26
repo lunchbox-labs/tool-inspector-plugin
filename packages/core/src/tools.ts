@@ -1,12 +1,10 @@
+import { field } from "./access.ts";
+
 export interface BrowsableTool {
   id: string;
   /** Undefined when the host reported only the tool's id. */
   description: string | undefined;
   parameters: unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 const summaryLength = 100;
@@ -23,25 +21,18 @@ export function descriptionSummary(description: string | undefined): string {
     : firstLine;
 }
 
-/**
- * The number of top-level input properties, or undefined when the schema has none to count, such
- * as a union beside empty `properties`.
- */
-export function inputCount(parameters: unknown): number | undefined {
-  if (!isRecord(parameters) || !isRecord(parameters.properties)) {
+/** Undefined when the schema has no properties to count, such as a union beside empty ones. */
+export function inputCountLabel(parameters: unknown): string | undefined {
+  const properties = field(parameters, "properties");
+  if (typeof properties !== "object" || properties === null) {
     return undefined;
   }
-  const count = Object.keys(parameters.properties).length;
-  return count === 0 &&
-    (parameters.anyOf !== undefined || parameters.oneOf !== undefined)
-    ? undefined
-    : count;
-}
-
-/** A tool's input count for its list row, such as "2 inputs". */
-export function inputCountLabel(tool: BrowsableTool): string | undefined {
-  const count = inputCount(tool.parameters);
-  if (count === undefined) {
+  const count = Object.keys(properties).length;
+  if (
+    count === 0 &&
+    (field(parameters, "anyOf") !== undefined ||
+      field(parameters, "oneOf") !== undefined)
+  ) {
     return undefined;
   }
   return count === 1 ? "1 input" : `${count} inputs`;

@@ -7,17 +7,8 @@ const outsideProject = [
   "A path outside the project is checked as external_directory first.",
 ];
 
-/**
- * OpenCode 2 settles some calls beyond the configured rules, so its notes say what a tool's
- * agents section leaves out.
- */
 export const opencodeHost: Host = {
   name: "OpenCode",
-  actionLabels: {
-    allow: "Allow",
-    ask: "Ask",
-    deny: "Deny",
-  },
   accessNotes: {
     always: [
       "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.",
@@ -60,6 +51,5 @@ export const nativeAgents: readonly string[] = [
   "summary",
 ];
 
-/** What to do when the TUI part gets no answer from this plugin's server part. */
 export const serverPartHint =
   'If the package is in cli.json, move it to "plugins" in opencode.jsonc; otherwise run /tools again.';

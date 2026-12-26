@@ -4,23 +4,15 @@ const protectedConfigPaths = [
   "Kilo checks protected config paths separately; broad read grants do not automatically authorize sensitive .env files.",
 ];
 
-/**
- * Kilo applies call-time checks beyond the configured rules, so its notes distinguish the
- * configured permissions from a final authorization decision.
- */
 export const kiloHost: Host = {
   name: "Kilo",
-  actionLabels: {
-    allow: "Allow",
-    ask: "Ask",
-    deny: "Deny",
-  },
   accessNotes: {
     always: [
       "Configured rules only. Kilo can still ask or deny at call time; saved approvals, hard limits, skill commands and sandbox escalation are not resolved here.",
     ],
-    permission: { read: protectedConfigPaths, edit: protectedConfigPaths },
-    tool: {
+    permission: {
+      read: protectedConfigPaths,
+      edit: protectedConfigPaths,
       agent_manager: [
         "Agent manager prompt, stop, move and answer actions need exact action rules; broad grants can still ask first.",
       ],

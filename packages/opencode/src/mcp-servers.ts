@@ -60,7 +60,6 @@ export function readMcpServers(response: unknown): McpServer[] | undefined {
     .filter((server) => server !== undefined);
 }
 
-/** The namespace OpenCode registers a server's tools under. */
 export function mcpNamespace(server: string): string {
   return server.replace(/[^\w-]/g, "_");
 }
@@ -83,7 +82,6 @@ export function serverFor(
   return sharing.length === 1 ? sharing[0] : undefined;
 }
 
-/** The server as a tool's detail names it, with its title when that isn't its name. */
 export function serverLabel(server: McpServer): string {
   return server.title === undefined || server.title === server.name
     ? `${server.name} MCP server`

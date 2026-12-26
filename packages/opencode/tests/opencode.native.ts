@@ -5,12 +5,12 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import support from "./opencode.json" with { type: "json" };
 
 const execute = promisify(execFile);
 const windows = process.platform === "win32";
@@ -26,15 +26,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const support: unknown = JSON.parse(
-  await readFile(new URL("./opencode.json", import.meta.url), "utf8"),
-);
-assert.ok(isRecord(support), "opencode.json must be an object.");
 const { range, floor } = support;
-assert.ok(
-  typeof range === "string" && typeof floor === "string",
-  "opencode.json must name the supported range and its floor.",
-);
 
 /** The built-in tools the check reads closely, as OpenCode's source declares them. */
 const expected: Record<
@@ -91,9 +83,8 @@ const mcpServer = {
 
 const packageDirectory = fileURLToPath(new URL("../", import.meta.url));
 // scripts/native.mjs passes a directory it removes once this process has exited.
-const root =
-  process.env.NATIVE_CHECK_ROOT ??
-  (await mkdtemp(join(tmpdir(), "opencode-tool-inspector-")));
+const root = process.env.NATIVE_CHECK_ROOT;
+assert.ok(root !== undefined, "Run this check with npm run test:native.");
 const home = join(root, "home");
 const project = join(root, "project");
 const password = "native-test-only";
@@ -160,12 +151,12 @@ for (const directory of [
 const run = async (
   command: string,
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  environment = installEnv,
 ): Promise<string> =>
   (
     await execute(command, args, {
-      cwd: options.cwd ?? packageDirectory,
-      env: options.env ?? installEnv,
+      cwd: packageDirectory,
+      env: environment,
       timeout: 180_000,
     })
   ).stdout;
@@ -221,7 +212,7 @@ const binary = join(
   windows ? "opencode.exe" : "opencode",
 );
 // OpenCode 2 prints its name before the version, as in "opencode v2.6.4".
-const reported = (await run(binary, ["--version"], { env })).trim();
+const reported = (await run(binary, ["--version"], env)).trim();
 assert.equal(
   /^opencode v(\d+\.\d+\.\d+)$/.exec(reported)?.[1],
   version,
@@ -298,9 +289,8 @@ child.stdout.on("data", (chunk: Buffer) => {
 child.stderr.on("data", (chunk: Buffer) => {
   logs += chunk.toString();
 });
-const exited = once(child, "exit");
 // A failure to start is reported by the check, not as an unhandled rejection.
-exited.catch(() => undefined);
+const ended = once(child, "exit").catch(() => undefined);
 const running = () => child.exitCode === null && child.signalCode === null;
 
 async function stop(): Promise<void> {
@@ -308,7 +298,6 @@ async function stop(): Promise<void> {
   if (pid === undefined) {
     return;
   }
-  const ended = exited.catch(() => undefined);
   for (const signal of ["SIGTERM", "SIGKILL"] as const) {
     if (!running()) {
       return;
@@ -402,6 +391,7 @@ try {
   // The host loads plugins and registers its own tools after it starts to listen.
   let answer = { ok: false, text: "no answer" };
   let tools = new Map<string, Record<string, unknown>>();
+  let missing: string[] = [];
   for (let attempt = 0; attempt < 150; attempt++) {
     assert.ok(running(), `OpenCode exited.\n${logs}`);
     answer = await callTools(base).catch((error: unknown) => ({
@@ -409,16 +399,14 @@ try {
       text: String(error),
     }));
     tools = toolsById(answer.ok ? answer.text : "");
-    if (
-      [...Object.keys(expected), mcpServer.tool].every((id) => tools.has(id))
-    ) {
+    missing = [...Object.keys(expected), mcpServer.tool].filter(
+      (id) => !tools.has(id),
+    );
+    if (missing.length === 0) {
       break;
     }
     await delay(200);
   }
-  const missing = [...Object.keys(expected), mcpServer.tool].filter(
-    (id) => !tools.has(id),
-  );
   assert.deepEqual(
     missing,
     [],

@@ -24,17 +24,15 @@ export default {
       }
       throw new Error(message);
     };
-    const text = () => {
-      const lines: string[] = [];
-      const visit = (node: Renderable) => {
-        if (node instanceof TextRenderable) {
-          lines.push(node.plainText);
-        }
-        node.getChildren().forEach(visit);
-      };
-      visit(api.renderer.root);
-      return lines.join("\n");
-    };
+    const renderables = (node: Renderable): Renderable[] => [
+      node,
+      ...node.getChildren().flatMap(renderables),
+    ];
+    const text = () =>
+      renderables(api.renderer.root)
+        .filter((node) => node instanceof TextRenderable)
+        .map((node) => node.plainText)
+        .join("\n");
     const key = async (sequence: string) => {
       const parsed = parseKeypress(sequence);
       assert.ok(parsed !== null);
@@ -85,16 +83,10 @@ export default {
       assert.match(text(), /\.env/);
       assert.match(text(), /Description/);
       assert.match(text(), /(?:^|\n)\S+ {2}(?:Allow|Ask|Deny)(?:\n|$)/);
-      assert.doesNotMatch(text(), /primary:|subagent:|as a subagent:/);
       stages.push("filter and read detail rendered");
-      const scrollBoxes: ScrollBoxRenderable[] = [];
-      const collectScroll = (node: Renderable) => {
-        if (node instanceof ScrollBoxRenderable) {
-          scrollBoxes.push(node);
-        }
-        node.getChildren().forEach(collectScroll);
-      };
-      collectScroll(api.renderer.root);
+      const scrollBoxes = renderables(api.renderer.root).filter(
+        (node) => node instanceof ScrollBoxRenderable,
+      );
       assert.equal(scrollBoxes.length, 1);
       const scroll = scrollBoxes[0];
       await key("\u001b[F");

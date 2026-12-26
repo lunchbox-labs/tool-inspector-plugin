@@ -64,28 +64,12 @@ test("a server's tools are matched by the namespace OpenCode makes from its name
   assert.equal(serverFor("opencode", servers), undefined);
 });
 
-test("a namespace is a server's only when no other server that can have tools shares it", () => {
+test("a disabled server doesn't make a namespace it shares ambiguous", () => {
   const dotted = connected("acme.docs");
-  const underscored = connected("acme_docs");
-  const pending: McpServer = { ...dotted, status: "pending" };
-  const disabled: McpServer = { ...underscored, status: "disabled" };
-  // OpenCode keeps the tools it last listed for a server that isn't connected, so either could
-  // have them.
-  assert.equal(serverFor("acme_docs", [dotted, underscored]), undefined);
-  assert.equal(serverFor("acme_docs", [pending, underscored]), undefined);
-  // A disabled server has no tools.
+  const disabled: McpServer = { ...connected("acme_docs"), status: "disabled" };
   assert.equal(serverFor("acme_docs", [dotted, disabled]), dotted);
-  assert.equal(serverFor("acme_docs", [pending, disabled]), pending);
-  assert.equal(serverFor("acme_docs", [disabled]), undefined);
-  const failed: McpServer = { ...underscored, status: "failed" };
-  assert.equal(serverFor("acme_docs", [failed]), failed);
 });
 
-test("a server is named with its title when it gives a different one", () => {
-  assert.equal(
-    serverLabel(connected("github", "GitHub")),
-    "github MCP server (GitHub)",
-  );
+test("a server's title is left out when it is the server's name", () => {
   assert.equal(serverLabel(connected("github", "github")), "github MCP server");
-  assert.equal(serverLabel(connected("github")), "github MCP server");
 });

@@ -106,6 +106,27 @@ async function start(sdk: unknown, options?: Parameters<typeof fakeHost>[1]) {
   return host;
 }
 
+type Host = Awaited<ReturnType<typeof start>>;
+
+async function chooseTool(host: Host, id: string) {
+  const list = host.dialog();
+  assert.equal(list?.kind, "select");
+  const option = list.props.options.find((item) => item.value === id);
+  if (option === undefined) {
+    throw new Error(`${id} isn't listed`);
+  }
+  list.props.onSelect?.(option);
+  await host.settle();
+  const detail = host.dialog();
+  assert.equal(detail?.kind, "detail");
+  return detail.text;
+}
+
+async function openDetail(host: Host, id: string) {
+  await host.run();
+  return chooseTool(host, id);
+}
+
 test("/tools lists the tools Kilo offers the configured model, without the internal placeholder", async () => {
   const sdk = client();
   const host = await start(sdk, { config: { model: "openai/gpt-5" } });
@@ -444,11 +465,7 @@ test("connected MCP servers get a note that their tools aren't listed", async ()
 
 test("navigating to another session while a tool is open doesn't reopen the list", async () => {
   const host = await start(client(), { config: { model: "openai/gpt-5" } });
-  await host.run();
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  list.props.onSelect?.(list.props.options[0]);
-  await host.settle();
+  await openDetail(host, "read");
   host.route.name = "session";
   host.route.params = { sessionID: "ses_2" };
   await host.escape();
@@ -468,27 +485,6 @@ test("reloading the project closes an open browser", async () => {
   });
   assert.equal(host.dialog(), undefined);
 });
-
-type Host = Awaited<ReturnType<typeof start>>;
-
-async function chooseTool(host: Host, id: string) {
-  const list = host.dialog();
-  assert.equal(list?.kind, "select");
-  const option = list.props.options.find((item) => item.value === id);
-  if (option === undefined) {
-    throw new Error(`${id} isn't listed`);
-  }
-  list.props.onSelect?.(option);
-  await host.settle();
-  const detail = host.dialog();
-  assert.equal(detail?.kind, "detail");
-  return detail.text;
-}
-
-async function openDetail(host: Host, id: string) {
-  await host.run();
-  return chooseTool(host, id);
-}
 
 test("a tool's detail lists each agent's access, with the patterns that differ", async () => {
   const host = await start(client(), { config: { model: "openai/gpt-5" } });

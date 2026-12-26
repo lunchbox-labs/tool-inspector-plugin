@@ -26,7 +26,6 @@ interface Colours {
   thumb: Surface["scrollbar"]["base"];
 }
 
-/** Renders a tool's detail sections in a keyboard-scrollable box inside the host's dialog frame. */
 export async function createDetailView(context: Plugin.Context) {
   // The host supplies its shared runtime; importing this entrypoint stays Node-safe.
   const {
@@ -160,7 +159,6 @@ export async function createDetailView(context: Plugin.Context) {
         { bind: "end", run: () => scroll.scrollBy(1, "content") },
       ],
     }));
-    // OpenTUI accepts Renderable children; Solid's shared JSX type still names DOM nodes.
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- OpenTUI's reconciler inserts Renderable instances directly.
     return view as unknown as DialogElement;
   }

@@ -6,10 +6,6 @@ import { defineConfig } from "tsdown";
 // `rpc.js`.
 export default defineConfig({
   entry: { server: "src/server.ts", tui: "src/tui.ts", rpc: "src/rpc.ts" },
-  tsconfig: "tsconfig.json",
-  format: "esm",
-  platform: "node",
-  target: "node22.18",
   // Without eager, the declaration build fails to emit the core's files for these entries.
   dts: { tsc: { eager: true } },
   minify: false,
@@ -19,7 +15,6 @@ export default defineConfig({
   outputOptions: { chunkFileNames: "chunks/[name].js" },
   deps: {
     neverBundle: true,
-    // The core.
     alwaysBundle: [/^@lunchbox-labs\/tool-inspector-core(?:\/|$)/],
     // Fails the build if any package from node_modules is inlined.
     onlyBundle: [],

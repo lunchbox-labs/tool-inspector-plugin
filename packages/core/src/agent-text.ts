@@ -1,53 +1,25 @@
-import type {
-  AccessDecision,
-  AgentToolAccess,
-  ToolAgentAccess,
-} from "./access.ts";
+import type { AgentToolAccess, ToolAccess, ToolAgentAccess } from "./access.ts";
 import type { AccessNotes, Host } from "./host.ts";
-import type { TextLine, TextSegment } from "./schema-text.ts";
+import { type TextLine, muted } from "./schema-text.ts";
 
-type ActionLabels = Host["actionLabels"];
+const accessLabels: Record<ToolAccess, string> = {
+  allow: "Allow",
+  ask: "Ask",
+  deny: "Deny",
+  unknown: "Unknown",
+};
 
-function muted(text: string): TextSegment {
-  return { text, tone: "muted" };
-}
-
-function decisionSummary(
-  decision: AccessDecision,
-  actionLabels: ActionLabels,
-): string {
-  if (decision.access === "unknown") {
-    return "Unknown";
-  }
-  if (decision.offeredToModel === false) {
-    return actionLabels.deny;
-  }
-  return actionLabels[decision.access];
-}
-
-function exceptionLines(
-  decision: AccessDecision,
-  actionLabels: ActionLabels,
-): TextLine[] {
-  if (decision.offeredToModel === false) {
-    return [];
-  }
-  return decision.exceptions.map((exception) => [
-    { text: `  ${exception.pattern}`, tone: "name" },
-    muted(`: ${actionLabels[exception.access]}`),
-  ]);
-}
-
-function agentLines(
-  agent: AgentToolAccess,
-  actionLabels: ActionLabels,
-): TextLine[] {
+function agentLines(agent: AgentToolAccess): TextLine[] {
+  const { access, exceptions } =
+    agent.offeredToModel === false
+      ? { access: "deny" as const, exceptions: [] }
+      : agent;
   return [
-    [
-      { text: agent.agent, tone: "name" },
-      muted(`  ${decisionSummary(agent, actionLabels)}`),
-    ],
-    ...exceptionLines(agent, actionLabels),
+    [{ text: agent.agent, tone: "name" }, muted(`  ${accessLabels[access]}`)],
+    ...exceptions.map((exception): TextLine => [
+      { text: `  ${exception.pattern}`, tone: "name" },
+      muted(`: ${accessLabels[exception.access]}`),
+    ]),
   ];
 }
 
@@ -61,30 +33,19 @@ function primaryFirst(left: AgentToolAccess, right: AgentToolAccess): number {
   return rank(left) - rank(right);
 }
 
-function notesFor(
-  notes: Readonly<Record<string, readonly string[]>> | undefined,
-  key: string,
-): readonly string[] {
-  return notes !== undefined && Object.hasOwn(notes, key) ? notes[key] : [];
-}
-
 function accessNoteLines(
-  notes: AccessNotes,
-  access: ToolAgentAccess,
+  { always, permission }: AccessNotes,
+  checked: string,
 ): TextLine[] {
-  return [
-    ...(notes.always ?? []),
-    ...notesFor(notes.permission, access.permission),
-    ...notesFor(notes.tool, access.tool),
-  ].map((note) => [muted(note)]);
+  // An MCP tool can be named like a member that every object inherits.
+  const notes = Object.hasOwn(permission, checked) ? permission[checked] : [];
+  return [...always, ...notes].map((note) => [muted(note)]);
 }
 
-/** Renders which agents can use a tool, primary agents first. */
 export function agentAccessLines(
   access: ToolAgentAccess,
   host: Host,
 ): TextLine[] {
-  const { actionLabels } = host;
   const agents = access.agents.filter(listed).sort(primaryFirst);
   if (agents.length === 0) {
     return [[muted(`${host.name} reported no agents that use tools.`)]];
@@ -95,7 +56,7 @@ export function agentAccessLines(
       : [[muted(`Checked as the ${access.permission} permission.`)]];
   return [
     ...permissionNote,
-    ...accessNoteLines(host.accessNotes, access),
-    ...agents.flatMap((agent) => agentLines(agent, actionLabels)),
+    ...accessNoteLines(host.accessNotes, access.permission),
+    ...agents.flatMap(agentLines),
   ];
 }

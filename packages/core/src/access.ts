@@ -1,8 +1,6 @@
 /**
  * What every host's permission rules have in common: an ordered list of rules, each naming a
- * permission, an input pattern and an action, where a later matching rule wins. Each API
- * generation's module reads its host's rules into this shape and decides when a tool is withheld
- * from the model.
+ * permission, an input pattern and an action, where a later matching rule wins.
  */
 
 export type PermissionAction = "allow" | "ask" | "deny";
@@ -80,10 +78,6 @@ export function readMode(mode: unknown): AgentMode {
     : "unknown";
 }
 
-function runsOnWindows(): boolean {
-  return typeof process !== "undefined" && process.platform === "win32";
-}
-
 // Same matching as the hosts' wildcard helper, including its trailing " *"
 // special case, slash normalization and case-insensitive matching on Windows.
 function compileWildcard(pattern: string, flags: string): RegExp {
@@ -99,7 +93,7 @@ function compileWildcard(pattern: string, flags: string): RegExp {
 }
 
 function matchesWildcard(input: string, pattern: string): boolean {
-  const flags = runsOnWindows() ? "si" : "s";
+  const flags = process.platform === "win32" ? "si" : "s";
   const key = `${flags}:${pattern}`;
   let compiled = compiledWildcards.get(key);
   if (compiled === undefined) {
@@ -137,9 +131,6 @@ export function decide(
     );
     if (earlier !== -1) {
       exceptions.splice(earlier, 1);
-    }
-    if (exceptions.length === 0 && rule.action === access) {
-      continue;
     }
     exceptions.push({ pattern: rule.pattern, access: rule.action });
   }
