@@ -30,7 +30,8 @@ export function inputCountLabel(parameters: unknown): string | undefined {
   const count = Object.keys(properties).length;
   if (
     count === 0 &&
-    (field(parameters, "anyOf") ?? field(parameters, "oneOf")) !== undefined
+    (field(parameters, "anyOf") !== undefined ||
+      field(parameters, "oneOf") !== undefined)
   ) {
     return undefined;
   }

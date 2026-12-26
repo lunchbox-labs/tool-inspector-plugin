@@ -306,3 +306,11 @@ test("the host passes on only what the contract declares, so the tests' RPC does
     "rpc.invalid_input",
   );
 });
+
+test("a host that refuses the RPC fails the plugin's setup", async () => {
+  const context = {
+    tool: { list: () => Promise.resolve([]) },
+    rpc: { register: () => Promise.reject(new Error("duplicate rpc")) },
+  } as unknown as Plugin.Context;
+  await assert.rejects(async () => server.setup(context), /duplicate rpc/);
+});
