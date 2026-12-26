@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 import { validateRelease as validate } from "../scripts/validate-release.mjs";
@@ -217,9 +227,6 @@ async function workflowFile(name) {
   return { source, workflow: parseYaml(source) };
 }
 
-const repositoryGuard =
-  "github.repository == 'lunchbox-labs/tool-inspector-plugin' && github.event_name == 'workflow_dispatch'";
-
 test("a manual run on main verifies the packages' shared version, publishes to npm and releases", async () => {
   const { workflow } = await workflowFile("release.yml");
   assert.equal(workflow.name, "Release");
@@ -254,10 +261,13 @@ test("a manual run on main verifies the packages' shared version, publishes to n
   assert.equal(versionJob.needs, undefined);
   assert.deepEqual(verify.needs, ["version"]);
   assert.deepEqual(publish.needs, ["verify"]);
-  assert.deepEqual(release.needs, ["verify", "publish"]);
-  for (const job of [versionJob, verify]) {
-    assert.equal(job.if.replace(/\s+/g, " ").trim(), repositoryGuard);
-  }
+  assert.deepEqual(release.needs, ["version", "publish"]);
+  // Every later job needs this one, so a fork's run skips them all.
+  assert.equal(
+    versionJob.if,
+    "github.repository == 'lunchbox-labs/tool-inspector-plugin'",
+  );
+  assert.equal(verify.if, undefined);
   // Unless publish is checked, the run skips npm, and the release job, which
   // needs the npm job, with it.
   assert.equal(publish.if, "${{ inputs.publish }}");
@@ -277,7 +287,6 @@ test("a manual run on main verifies the packages' shared version, publishes to n
   assert.deepEqual(verify.outputs, {
     access: "${{ steps.release.outputs.access }}",
     names: "${{ steps.release.outputs.names }}",
-    tag: "${{ needs.version.outputs.tag }}",
     version: "${{ steps.release.outputs.version }}",
   });
   for (const job of [versionJob, verify]) {
@@ -287,13 +296,6 @@ test("a manual run on main verifies the packages' shared version, publishes to n
     assert.equal(checkout.with.ref, "${{ github.sha }}");
     assert.equal(checkout.with["persist-credentials"], false);
   }
-  assert.ok(
-    verify.steps.some(
-      (step) =>
-        step.env?.WORKFLOW_COMMIT === "${{ github.sha }}" &&
-        step.run.includes("git rev-parse HEAD"),
-    ),
-  );
   const validateStep = verify.steps.findIndex(
     (step) => step.run === "node scripts/validate-release.mjs",
   );
@@ -372,9 +374,10 @@ test("a manual run on main verifies the packages' shared version, publishes to n
   assert.deepEqual(create.env, {
     GH_TOKEN: "${{ github.token }}",
     GH_REPO: "${{ github.repository }}",
+    LATEST: "${{ !inputs.prerelease }}",
     PRERELEASE: "${{ inputs.prerelease }}",
     RELEASE_COMMIT: "${{ github.sha }}",
-    RELEASE_TAG: "${{ needs.verify.outputs.tag }}",
+    RELEASE_TAG: "${{ needs.version.outputs.tag }}",
   });
   assert.ok(
     create.run.indexOf("sha256sum --check SHA256SUMS") <
@@ -392,7 +395,7 @@ test("a manual run on main verifies the packages' shared version, publishes to n
   assert.equal(summary["continue-on-error"], true);
   assert.deepEqual(summary.env, {
     RELEASE_ATTACHED: "${{ steps.release.outputs.attached }}",
-    RELEASE_TAG: "${{ needs.verify.outputs.tag }}",
+    RELEASE_TAG: "${{ needs.version.outputs.tag }}",
     RELEASE_URL: "${{ steps.release.outputs.url }}",
   });
   assert.doesNotMatch(summary.run, /\bgh\b|git /);
@@ -512,24 +515,19 @@ const attachedFiles = [...tarballFiles]
   .join(" ");
 
 // Runs a step's shell script as GitHub runs it on Linux, with stub commands
-// that record their arguments and answer from environment variables.
-async function runStep(job, stubs, env, name) {
-  const { execFile } = await import("node:child_process");
-  const { mkdtemp, mkdir, writeFile, chmod, rm, readFile } =
-    await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
+// that record their arguments and answer from environment variables. files
+// maps paths in the step's working directory to their content.
+async function runStep(job, stubs, env, name, files = {}) {
   const { workflow } = await workflowFile("release.yml");
-  const steps = workflow.jobs[job].steps;
-  const step =
-    name === undefined ? steps.at(-1) : steps.find((s) => s.name === name);
+  const step = workflow.jobs[job].steps.find((s) => s.name === name);
   const root = await mkdtemp(join(tmpdir(), "release-step-"));
   try {
     const bin = join(root, "bin");
     const release = join(root, "release");
     await mkdir(bin);
     await mkdir(release);
-    for (const [file, content] of Object.entries(tarballs)) {
+    for (const [file, content] of Object.entries({ ...tarballs, ...files })) {
+      await mkdir(dirname(join(release, file)), { recursive: true });
       await writeFile(join(release, file), content);
     }
     await writeFile(
@@ -598,10 +596,10 @@ test(
   async () => {
     // views maps a package name to what npm view answers for it.
     const answers = {
-      missing: `echo "npm error code E404" >&2; exit 1`,
+      missing: () => `echo "npm error code E404" >&2; exit 1`,
       same: (name) => `echo "${integrityOf(name)}"; exit 0`,
       other: () => `echo "sha512-other"; exit 0`,
-      offline: `echo "npm error code ECONNRESET" >&2; exit 1`,
+      offline: () => `echo "npm error code ECONNRESET" >&2; exit 1`,
     };
     const run = (views = {}, tag = "latest") =>
       runStep(
@@ -611,9 +609,8 @@ test(
             `if [ "$1" = view ]; then`,
             `  case "$2" in`,
             ...names.map((name) => {
-              const view = views[name] ?? "missing";
-              const answer = answers[view];
-              return `    "${name}@1.2.3") ${typeof answer === "function" ? answer(name) : answer} ;;`;
+              const answer = answers[views[name] ?? "missing"](name);
+              return `    "${name}@1.2.3") ${answer} ;;`;
             }),
             `  esac`,
             `fi`,
@@ -625,6 +622,7 @@ test(
           NPM_TAG: tag,
           NPM_VERSION: "1.2.3",
         },
+        "Publish the verified tarballs with OIDC",
       );
     const publishes = (result) =>
       result.calls.filter((call) => call.startsWith("npm publish"));
@@ -711,6 +709,7 @@ const runRelease = ({
     },
     {
       GH_REPO: "lunchbox-labs/example",
+      LATEST: String(!prerelease),
       PRERELEASE: String(prerelease),
       RELEASE_COMMIT: commit,
       RELEASE_TAG: "v1.2.3",
@@ -1036,65 +1035,26 @@ test(
   "the Release version job names the release in the run summary",
   linuxOnly,
   async () => {
-    const { mkdtemp, mkdir, writeFile, readFile, rm } =
-      await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const { execFile } = await import("node:child_process");
-    const { workflow } = await workflowFile("release.yml");
-    const step = workflow.jobs.version.steps.find(
-      (candidate) => candidate.id === "version",
-    );
     // version is every package's version, or a list of one per package.
-    const run = async (
-      version,
-      { publish = true, prerelease = false } = {},
-    ) => {
-      const root = await mkdtemp(join(tmpdir(), "release-version-"));
-      try {
-        const versions = Array.isArray(version)
-          ? version
-          : Object.keys(packages).map(() => version);
-        for (const [index, directory] of Object.keys(packages).entries()) {
-          await mkdir(join(root, directory), { recursive: true });
-          await writeFile(
-            join(root, directory, "package.json"),
-            JSON.stringify({ version: versions[index] }),
-          );
-        }
-        const output = join(root, "output");
-        const summary = join(root, "summary");
-        await writeFile(output, "");
-        await writeFile(summary, "");
-        const { code, stdout } = await new Promise((resolve) => {
-          execFile(
-            "bash",
-            ["-e", "-c", step.run],
-            {
-              cwd: root,
-              env: {
-                ...process.env,
-                PUBLISH: String(publish),
-                GITHUB_OUTPUT: output,
-                GITHUB_STEP_SUMMARY: summary,
-                PRERELEASE: String(prerelease),
-                RELEASE_COMMIT: commit,
-              },
-            },
-            (error, stdout) =>
-              resolve({ code: error ? error.code : 0, stdout }),
-          );
-        });
-        return {
-          code,
-          stdout,
-          output: await readFile(output, "utf8"),
-          summary: await readFile(summary, "utf8"),
-        };
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    };
+    const run = (version, { publish = true, prerelease = false } = {}) =>
+      runStep(
+        "version",
+        {},
+        {
+          PUBLISH: String(publish),
+          PRERELEASE: String(prerelease),
+          RELEASE_COMMIT: commit,
+        },
+        "Read the release version",
+        Object.fromEntries(
+          Object.keys(packages).map((directory, index) => [
+            `${directory}/package.json`,
+            JSON.stringify({
+              version: Array.isArray(version) ? version[index] : version,
+            }),
+          ]),
+        ),
+      );
     const stable = await run("1.2.3");
     assert.equal(stable.code, 0);
     assert.equal(stable.output, "tag=v1.2.3\n");

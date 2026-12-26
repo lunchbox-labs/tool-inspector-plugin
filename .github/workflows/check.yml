@@ -58,7 +58,6 @@ jobs:
         # Typecheck, lint and formatting are platform-independent; Linux covers them.
         if: runner.os == 'Linux'
         run: npm run check:static
-      # Covers the core, OpenCode and Kilo packages.
       - run: npm test
       - run: npm run test:package
   native:
