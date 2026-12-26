@@ -413,6 +413,74 @@ test("malformed or odd schema parts render instead of throwing", () => {
   );
 });
 
+test("fields that must not be sent read never, not any", () => {
+  // The target of OpenCode's automation_create, where each option forbids the other's fields.
+  assert.equal(
+    render({
+      type: "object",
+      properties: {
+        to: {
+          anyOf: [
+            {
+              type: "object",
+              properties: {
+                session: { type: "string" },
+                subagent: { not: {} },
+              },
+              required: ["session"],
+            },
+            {
+              type: "object",
+              properties: {
+                subagent: { type: "string" },
+                session: { $ref: "#/$defs/Absent" },
+              },
+              required: ["subagent"],
+            },
+          ],
+        },
+        excluded: { not: { type: "string" } },
+      },
+      $defs: { Absent: { not: {} } },
+    }),
+    [
+      "to  object",
+      "  Option 1",
+      "    session  string, required",
+      "    subagent  never",
+      "  Option 2",
+      "    subagent  string, required",
+      "    session  never",
+      "excluded  any",
+    ].join("\n"),
+  );
+});
+
+test("a union leaves out options no value can match", () => {
+  // zod-to-json-schema writes an optional value inside a union as `{"not": {}}` beside it.
+  assert.equal(
+    render({
+      type: "object",
+      properties: {
+        name: { anyOf: [{ not: {} }, { type: "string" }, { type: "null" }] },
+        address: {
+          anyOf: [
+            { not: {} },
+            { type: "object", properties: { city: { type: "string" } } },
+          ],
+        },
+        nothing: { anyOf: [{ not: {} }, false] },
+      },
+    }),
+    [
+      "name  string | null",
+      "address  object",
+      "  city  string",
+      "nothing  never",
+    ].join("\n"),
+  );
+});
+
 test("very long schemas are cut short with a note", () => {
   const properties = Object.fromEntries(
     Array.from({ length: 450 }, (_, index) => [

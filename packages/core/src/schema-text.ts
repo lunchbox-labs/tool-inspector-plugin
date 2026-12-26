@@ -372,8 +372,24 @@ function nonEmptyList(value: unknown): unknown[] | undefined {
   return undefined;
 }
 
+/** Generators spell a value that must not be sent as `{"not": {}}`, or as `false`. */
+function rejectsEveryValue(schema: unknown): boolean {
+  return (
+    schema === false ||
+    (isObject(schema) &&
+      (schema.not === true || (isObject(schema.not) && isEmpty(schema.not))))
+  );
+}
+
+/** A union's options that some value can match, or all of them when none can. */
+const possibleOptions = remembered((options: unknown[]) => {
+  const possible = options.filter((option) => !rejectsEveryValue(option));
+  return possible.length === 0 ? options : possible;
+});
+
 function variants(node: JsonObject): unknown[] | undefined {
-  return nonEmptyList(node.anyOf) ?? nonEmptyList(node.oneOf);
+  const options = nonEmptyList(node.anyOf) ?? nonEmptyList(node.oneOf);
+  return options === undefined ? undefined : possibleOptions(options);
 }
 
 const distinctOptions = remembered((options: unknown[]) => [
@@ -573,7 +589,7 @@ function typeName(
   if (schema === true || (isObject(schema) && isEmpty(schema))) {
     return "any";
   }
-  if (schema === false) {
+  if (rejectsEveryValue(schema)) {
     return "never";
   }
   if (!isObject(schema)) {
@@ -604,6 +620,9 @@ function typeName(
       : known;
   }
   const { node } = resolved;
+  if (rejectsEveryValue(node)) {
+    return "never";
+  }
   const nestedName = (nested: unknown) =>
     shortened(
       typeName(nested, rendering, resolved.visiting, depth + 1),
