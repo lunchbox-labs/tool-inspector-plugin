@@ -1,6 +1,6 @@
 {
   "name": "@lunchbox-labs/tool-inspector-core",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Tool Inspector's shared source, bundled into the OpenCode and Kilo packages",
   "license": "MIT",
