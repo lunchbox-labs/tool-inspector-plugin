@@ -4,7 +4,7 @@ import {
   agentAccessLines,
   linesText,
 } from "@lunchbox-labs/tool-inspector-core";
-import { resolveToolAgentAccess } from "../src/access.ts";
+import { createToolAccessResolver } from "../src/access.ts";
 import { nativeAgents, opencodeHost } from "../src/host.ts";
 
 const allowAll = { action: "*", resource: "*", effect: "allow" } as const;
@@ -18,11 +18,10 @@ function render(
   agents: unknown[],
   sessionPermissions?: unknown,
 ) {
-  const [access] = resolveToolAgentAccess(
-    [{ id: tool.id, permission: tool.permission ?? tool.id }],
-    agents,
-    { sessionPermissions, nativeAgents },
-  );
+  const access = createToolAccessResolver(agents, {
+    sessionPermissions,
+    nativeAgents,
+  })({ id: tool.id, permission: tool.permission ?? tool.id });
   return linesText(agentAccessLines(access, opencodeHost));
 }
 

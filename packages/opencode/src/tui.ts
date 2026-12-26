@@ -13,7 +13,7 @@ import {
   textLines,
   toolDetail,
 } from "@lunchbox-labs/tool-inspector-core";
-import { resolveToolAgentAccess } from "./access.ts";
+import { type ToolPermission, createToolAccessResolver } from "./access.ts";
 import { createDetailView } from "./detail-view.ts";
 import {
   nativeAgents,
@@ -79,8 +79,8 @@ interface Notice {
 
 interface ToolCatalog {
   tools: CatalogTool[];
-  /** Each tool's access per agent, undefined when the host's agents couldn't be read. */
-  access: ReadonlyMap<string, ToolAgentAccess> | undefined;
+  /** Works out one tool's access per agent, undefined when the host's agents couldn't be read. */
+  access: ((tool: ToolPermission) => ToolAgentAccess) | undefined;
   /** Why tool details leave out agents. */
   agentsNotice: Notice | undefined;
   /** Why MCP servers' tools aren't listed or grouped. */
@@ -242,14 +242,9 @@ async function sessionPermissions(context: Context): Promise<unknown> {
 
 /** The agents whose rules deny `execute` outright, or nothing when the rules can't be read. */
 function agentsDeniedExecute(
-  agents: unknown,
-  options: Parameters<typeof resolveToolAgentAccess>[2],
+  resolveAccess: (tool: ToolPermission) => ToolAgentAccess,
 ): string[] | undefined {
-  const [execute] = resolveToolAgentAccess(
-    [{ id: "execute", permission: "execute" }],
-    agents,
-    options,
-  );
+  const execute = resolveAccess({ id: "execute", permission: "execute" });
   const listed = execute.agents.filter(
     (agent) => !(agent.native && agent.hidden),
   );
@@ -339,12 +334,12 @@ function codeModeNote(
   access: ToolAgentAccess | undefined,
 ): string {
   const how = "Agents with Code Mode call this through execute.";
-  if (deniedExecute === undefined) {
+  if (deniedExecute === undefined || access === undefined) {
     return `${how} Agents denied execute get it as a direct tool.`;
   }
   // An agent the tool itself is withheld from gets it neither way, so it isn't named.
   const withheld = new Set(
-    access?.agents
+    access.agents
       .filter((agent) => agent.offeredToModel === false)
       .map((agent) => agent.agent),
   );
@@ -414,21 +409,16 @@ async function readCatalog(
   }
   tools.sort(compareTools);
   const agents = await agentsRead;
-  let access: Map<string, ToolAgentAccess> | undefined;
+  let access: ToolCatalog["access"];
   let deniedExecute: string[] | undefined;
   if (agents !== undefined) {
     try {
-      const options = {
+      const resolveAccess = createToolAccessResolver(agents, {
         sessionPermissions: await sessionPermissions(context),
         nativeAgents,
-      };
-      access = new Map(
-        resolveToolAgentAccess(tools, agents, options).map((item) => [
-          item.tool,
-          item,
-        ]),
-      );
-      deniedExecute = agentsDeniedExecute(agents, options);
+      });
+      deniedExecute = agentsDeniedExecute(resolveAccess);
+      access = resolveAccess;
     } catch (error) {
       agentsFailure = errorText(error);
     }
@@ -568,10 +558,23 @@ function registerToolBrowser(context: Context): () => void {
     }
   };
 
+  const accessFor = (catalog: ToolCatalog, tool: CatalogTool) => {
+    try {
+      return catalog.access?.(tool);
+    } catch (error) {
+      toast(
+        "warning",
+        `Could not work out which agents can use ${tool.id} (${errorText(error)}), so its detail leaves them out.`,
+      );
+      return undefined;
+    }
+  };
+
   const views = {
     async detail(catalog: ToolCatalog, tool: CatalogTool) {
       const opened = revision;
       const sameView = viewContext();
+      const access = accessFor(catalog, tool);
       const unread = (reason: string | undefined) =>
         reason === undefined
           ? undefined
@@ -581,15 +584,13 @@ function registerToolBrowser(context: Context): () => void {
           ? []
           : [`From the ${serverLabel(tool.server)}.`]),
         ...(Object.hasOwn(toolNotes, tool.id) ? toolNotes[tool.id] : []),
-        ...(tool.codeMode
-          ? [codeModeNote(catalog.deniedExecute, catalog.access?.get(tool.id))]
-          : []),
+        ...(tool.codeMode ? [codeModeNote(catalog.deniedExecute, access)] : []),
       ];
       const base = toolDetail(
         opencodeHost,
         tool,
         notes.length === 0 ? undefined : notes.join("\n"),
-        catalog.access?.get(tool.id),
+        access,
         unread(tool.inputError),
       );
       const detail: ToolDetail = {
