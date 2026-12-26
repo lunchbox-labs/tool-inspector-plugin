@@ -727,6 +727,351 @@ test("unions whose references fan out are cut short instead of stalling", () => 
   assert.ok(lines.length <= 401);
 });
 
+/** Definitions that each name the next four times under `keyword`, ending in `last`. */
+function fannedOut(
+  levels: number,
+  keyword: "allOf" | "anyOf",
+  last: object,
+  besideReference: object = {},
+) {
+  return Object.fromEntries(
+    Array.from({ length: levels }, (_, level) => [
+      `D${level}`,
+      level === levels - 1
+        ? last
+        : {
+            [keyword]: Array.from({ length: 4 }, () => ({
+              $ref: `#/definitions/D${level + 1}`,
+              ...besideReference,
+            })),
+          },
+    ]),
+  );
+}
+
+/** Levels of definitions that each inherit three neighbors of the next level. */
+function inheritanceGraph(levels: number) {
+  const definitions: Record<string, unknown> = {
+    D0: { $ref: "#/definitions/Level0_0" },
+  };
+  for (let level = 0; level < levels; level++) {
+    for (let index = 0; index <= level * 2; index++) {
+      definitions[`Level${level}_${index}`] =
+        level === levels - 1
+          ? { type: "object", properties: { id: {} } }
+          : {
+              allOf: [0, 1, 2].map((offset) => ({
+                $ref: `#/definitions/Level${level + 1}_${index + offset}`,
+              })),
+            };
+    }
+  }
+  return definitions;
+}
+
+/** `D0`, a chain of definitions that only refer onward or, every 60th, hold the next, to `last`. */
+function chained(
+  length: number,
+  keyword: "allOf" | "anyOf",
+  last: object,
+  name = "D",
+) {
+  const definitions: Record<string, unknown> = {};
+  for (let index = 0; index < length; index++) {
+    const next = { $ref: `#/definitions/${name}${index + 1}` };
+    definitions[`${name}${index}`] =
+      index % 60 === 59 ? { [keyword]: [next] } : next;
+  }
+  return { ...definitions, [`${name}${length}`]: last };
+}
+
+test("schemas that go through large definitions over and over are cut short", () => {
+  const names = Array.from({ length: 1_000 }, (_, index) => `name${index}`);
+  const byName = Object.fromEntries(names.map((name) => [name, {}]));
+  // Referring back to the first definition keeps what's inherited from being reused.
+  const back = { $ref: "#/definitions/D0" };
+  const largeDefinitions = {
+    fields: fannedOut(7, "allOf", { allOf: [back], properties: byName }),
+    "required names": fannedOut(7, "allOf", {
+      allOf: [back],
+      properties: { id: {} },
+      required: names,
+    }),
+    members: fannedOut(7, "allOf", { allOf: [back, ...names] }),
+    "inherited definitions": inheritanceGraph(60),
+    "keywords beside references": fannedOut(7, "anyOf", {}, byName),
+    "references being followed": chained(3_000, "allOf", {
+      allOf: names.map(() => ({ $ref: "#/definitions/Text" })),
+    }),
+    "references checked for reuse": {
+      ...chained(480, "anyOf", {
+        anyOf: names.slice(0, 30).map(() => ({ $ref: "#/definitions/Kinds" })),
+      }),
+      ...chained(1_800, "allOf", {}, "Parent"),
+      Kinds: {
+        anyOf: names
+          .slice(0, 60)
+          .map(() => ({ allOf: [{ $ref: "#/definitions/Kind" }] })),
+      },
+      Kind: { allOf: [{ $ref: "#/definitions/Parent0" }] },
+    },
+  };
+  for (const [part, definitions] of Object.entries(largeDefinitions)) {
+    const lines = render({
+      type: "object",
+      properties: {
+        first: { type: "string" },
+        value: { $ref: "#/definitions/D0" },
+        last: { type: "string" },
+      },
+      definitions: { ...definitions, Text: { type: "string" } },
+    }).split("\n");
+    assert.equal(lines[0], "first  string");
+    assert.equal(lines.at(-1), "… Schema too large to show in full.", part);
+    assert.ok(lines.length <= 3, part);
+  }
+});
+
+test("tens of thousands of fields inherited over many levels are still listed", () => {
+  const definitions: Record<string, unknown> = {};
+  for (let level = 0; level < 60; level++) {
+    const names = Array.from(
+      { length: 450 },
+      (_, index) => `f${level}_${index}`,
+    );
+    definitions[`Level${level}`] = {
+      allOf: level === 0 ? [] : [{ $ref: `#/definitions/Level${level - 1}` }],
+      properties: Object.fromEntries(names.map((name) => [name, {}])),
+      required: names,
+    };
+  }
+  const lines = render({ $ref: "#/definitions/Level59", definitions }).split(
+    "\n",
+  );
+  assert.equal(lines.length, 401);
+  assert.equal(lines[399], "f0_399  any, required");
+});
+
+test("a large part of a schema is gone through once, not for each reference to it", () => {
+  const width = 1_000;
+  const names = Array.from({ length: width }, (_, index) => `name${index}`);
+  const byName = Object.fromEntries(names.map((name) => [name, {}]));
+  let reads = 0;
+  const counted = <Part extends object>(part: Part): Part =>
+    new Proxy(part, {
+      get(target, key, receiver) {
+        reads++;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+      ownKeys(target) {
+        const keys = Reflect.ownKeys(target);
+        reads += keys.length;
+        return keys;
+      },
+    });
+  const start = { $ref: "#/definitions/D0" };
+  const largeParts = {
+    "keywords beside a reference that names nothing": fannedOut(6, "anyOf", {
+      anyOf: [counted({ $ref: "#/definitions/Missing", ...byName })],
+    }),
+    "fields beside a union": fannedOut(6, "anyOf", {
+      properties: counted(byName),
+      anyOf: [{ type: "null" }, { type: "string" }],
+    }),
+    "type names": fannedOut(6, "anyOf", { type: counted(names) }),
+    "options that aren't schemas": fannedOut(6, "anyOf", {
+      anyOf: counted(names),
+    }),
+    "options of a recursive definition": {
+      ...fannedOut(6, "anyOf", { $ref: "#/definitions/__schema0" }),
+      __schema0: { anyOf: counted([start, ...names]) },
+    },
+    "a reference many keys deep": {
+      ...fannedOut(6, "anyOf", {
+        anyOf: [{ $ref: `#/definitions/deep${"/deep".repeat(width)}` }],
+      }),
+      deep: names.reduce((deep) => counted({ deep }), {}),
+    },
+    "required names": {
+      D0: {
+        properties: Object.fromEntries(
+          names
+            .slice(0, 100)
+            .map((name) => [
+              name,
+              { $ref: "#/definitions/Record", properties: { id: {} } },
+            ]),
+        ),
+      },
+      Record: { required: counted(names) },
+    },
+  };
+  for (const [name, definitions] of Object.entries(largeParts)) {
+    reads = 0;
+    render({
+      type: "object",
+      properties: { value: { $ref: "#/definitions/__schema0" } },
+      definitions: { __schema0: start, ...definitions },
+    });
+    assert.ok(reads < 200 * width, `${name} read ${reads} times`);
+  }
+});
+
+test("definitions inherited many times over are listed in full", () => {
+  assert.equal(
+    render({
+      type: "object",
+      properties: { value: { $ref: "#/definitions/D0" } },
+      definitions: fannedOut(12, "allOf", {
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+      }),
+    }),
+    ["value  object", "  id  string, required"].join("\n"),
+  );
+
+  const definitions: Record<string, unknown> = {};
+  for (let level = 0; level < 5; level++) {
+    definitions[`Level${level}`] = {
+      allOf: level === 0 ? [] : [{ $ref: `#/definitions/Level${level - 1}` }],
+      properties: Object.fromEntries(
+        Array.from({ length: 100 }, (_, index) => [`f${level}_${index}`, {}]),
+      ),
+    };
+  }
+  const kinds = Array.from({ length: 400 }, (_, index) => `Kind${index}`);
+  for (const kind of kinds) {
+    definitions[kind] = {
+      allOf: [{ $ref: "#/definitions/Level4" }],
+      properties: { kind: { const: kind } },
+    };
+  }
+  const lines = render({
+    type: "object",
+    properties: {
+      resource: {
+        oneOf: kinds.map((kind) => ({ $ref: `#/definitions/${kind}` })),
+      },
+    },
+    definitions,
+  }).split("\n");
+  assert.equal(lines.length, 401);
+  assert.equal(lines[1], "  Option 1");
+  assert.equal(lines[2], "    f0_0  any");
+});
+
+test("a definition inherited while it is being listed adds nothing there", () => {
+  const definitions = {
+    Event: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        cause: { allOf: [{ $ref: "#/definitions/Failure" }] },
+      },
+    },
+    Failure: {
+      allOf: [{ $ref: "#/definitions/Event" }],
+      properties: { code: { type: "integer" } },
+    },
+  };
+  const event = { $ref: "#/definitions/Event" };
+  const failure = { $ref: "#/definitions/Failure" };
+  const eventLines = (name: string) => [
+    `${name}  object`,
+    "  name  string",
+    "  cause  object",
+    "    code  integer",
+  ];
+  const failureLines = (name: string) => [
+    `${name}  object`,
+    "  name  string",
+    "  cause  any",
+    "  code  integer",
+  ];
+  assert.equal(
+    render({ properties: { a: failure, b: event }, definitions }),
+    [...failureLines("a"), ...eventLines("b")].join("\n"),
+  );
+  assert.equal(
+    render({ properties: { a: event, b: failure }, definitions }),
+    [...eventLines("a"), ...failureLines("b")].join("\n"),
+  );
+});
+
+test("fields beside a reference replace the definition's own but not its inherited ones", () => {
+  const required = ["id"];
+  assert.equal(
+    render({
+      type: "object",
+      properties: {
+        a: { $ref: "#/definitions/User" },
+        b: { $ref: "#/definitions/User", required },
+        c: {
+          $ref: "#/definitions/User",
+          required,
+          properties: { team: { type: "string" } },
+        },
+      },
+      definitions: {
+        Record: { type: "object", properties: { id: { type: "string" } } },
+        User: {
+          allOf: [{ $ref: "#/definitions/Record" }],
+          properties: { email: { type: "string" } },
+        },
+      },
+    }),
+    [
+      "a  object",
+      "  id  string",
+      "  email  string",
+      "b  object",
+      "  id  string, required",
+      "  email  string",
+      "c  object",
+      "  id  string, required",
+      "  team  string",
+    ].join("\n"),
+  );
+});
+
+test("inheritance is cut only where it is nested too deeply", () => {
+  const definitions: Record<string, unknown> = {
+    D0: { type: "object", properties: { p0: {} } },
+  };
+  for (let level = 1; level <= 70; level++) {
+    definitions[`D${level}`] = {
+      allOf: [{ $ref: `#/definitions/D${level - 1}` }],
+      properties: { [`p${level}`]: {} },
+    };
+  }
+  const listing = (name: string, first: number, last: number) => [
+    `${name}  object`,
+    ...Array.from(
+      { length: last - first + 1 },
+      (_, index) => `  p${first + index}  any`,
+    ),
+  ];
+  assert.equal(
+    render({
+      type: "object",
+      properties: {
+        deep: { $ref: "#/definitions/D70" },
+        shallow: { $ref: "#/definitions/D60" },
+        deepAgain: { $ref: "#/definitions/D69" },
+      },
+      definitions,
+    }),
+    [
+      ...listing("deep", 5, 70),
+      "  …",
+      ...listing("shallow", 0, 60),
+      ...listing("deepAgain", 4, 69),
+      "  …",
+    ].join("\n"),
+  );
+});
+
 test("self-referencing allOf members render instead of overflowing the stack", () => {
   assert.match(
     render({ allOf: [{ $ref: "#" }] }),
