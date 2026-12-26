@@ -5,6 +5,8 @@ import type {
   PermissionAction,
 } from "@lunchbox-labs/tool-inspector-core";
 import { createToolAccessResolver } from "../src/access.ts";
+import type { ToolPermission } from "../src/tool-checks.ts";
+import type { McpServer } from "../src/mcp-servers.ts";
 
 const rule = (action: string, effect: PermissionAction, resource = "*") => ({
   action,
@@ -21,7 +23,7 @@ const defaults = [
 ];
 
 function accessFor(
-  tool: string | { id: string; permission: string },
+  tool: string | ToolPermission,
   agent: Record<string, unknown>,
   sessionPermissions?: unknown,
 ): AgentToolAccess {
@@ -79,6 +81,70 @@ test("a tool is checked under the permission the host reports for it", () => {
   assert.equal(access.tool, "write");
   assert.equal(access.permission, "edit");
   assert.equal(access.agents[0].access, "deny");
+});
+
+const github: McpServer = {
+  name: "github",
+  title: undefined,
+  status: "connected",
+  error: undefined,
+};
+
+test("a tool that never asks is allowed unless a rule withholds it", () => {
+  for (const id of ["automation_delete", "opencode_session_prompt", "cd"]) {
+    const decision = (...permissions: unknown[]) => {
+      const { access, exceptions } = accessFor(id, { permissions });
+      return [access, exceptions];
+    };
+    assert.deepEqual(decision(rule("*", "ask")), ["allow", []]);
+    assert.deepEqual(decision(rule("*", "allow"), rule(id, "deny", "x*")), [
+      "allow",
+      [],
+    ]);
+    assert.deepEqual(decision(rule("*", "deny"), rule(id, "allow", "x*")), [
+      "allow",
+      [],
+    ]);
+    assert.deepEqual(decision(rule("*", "deny")), ["deny", []]);
+  }
+});
+
+test("MCP tools and question are checked against *, so rules for particular inputs don't count", () => {
+  for (const tool of [
+    { id: "github_search", permission: "github_search", server: github },
+    { id: "question", permission: "question" },
+  ]) {
+    const decision = (...permissions: unknown[]) => {
+      const { access, exceptions, offeredToModel } = accessFor(tool, {
+        permissions,
+      });
+      return [access, exceptions, offeredToModel];
+    };
+    assert.deepEqual(decision(rule("*", "allow"), rule("*", "deny", "*.env")), [
+      "allow",
+      [],
+      true,
+    ]);
+    assert.deepEqual(
+      decision(rule("*", "deny"), rule(tool.id, "allow", "public/*")),
+      ["deny", [], true],
+    );
+    assert.deepEqual(decision(rule(tool.id, "allow", "?")), [
+      "allow",
+      [],
+      true,
+    ]);
+    assert.deepEqual(decision(rule(tool.id, "allow", "x")), ["ask", [], true]);
+  }
+});
+
+test("a built-in tool isn't taken for an MCP tool when a server shares its namespace", () => {
+  const { asksAbout } = createToolAccessResolver([])({
+    id: "opencode_models",
+    permission: "opencode_models",
+    server: { ...github, name: "opencode" },
+  });
+  assert.equal(asksAbout, "nothing");
 });
 
 test("a tool is withheld only when every input is certain to be denied", () => {
@@ -176,9 +242,5 @@ test("agents are read field by field: unknown modes are kept, entries without an
       { agent: "custom", mode: "unknown", hidden: false, native: false },
     ],
   );
-  assert.deepEqual(createToolAccessResolver("none")(read), {
-    tool: "read",
-    permission: "read",
-    agents: [],
-  });
+  assert.deepEqual(createToolAccessResolver("none")(read).agents, []);
 });

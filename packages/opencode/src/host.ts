@@ -3,27 +3,11 @@ import type { Host } from "@lunchbox-labs/tool-inspector-core";
 const editingByModel = [
   "OpenCode offers GPT-5 and later GPT models patch, and every other model edit and write.",
 ];
-const outsideProject = [
-  "A path outside the project is checked as external_directory first.",
-];
 
 export const opencodeHost: Host = {
   name: "OpenCode",
-  accessNotes: {
-    always: [
-      "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.",
-    ],
-    permission: {
-      read: outsideProject,
-      edit: outsideProject,
-      shell: outsideProject,
-      glob: outsideProject,
-      grep: outsideProject,
-      cd: [
-        "A directory outside the project and its worktrees is checked as external_directory.",
-      ],
-    },
-  },
+  accessNote:
+    "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.",
 };
 
 /**

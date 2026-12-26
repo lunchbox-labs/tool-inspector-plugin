@@ -1043,6 +1043,7 @@ test("MCP tools are listed under their server after the other tools, and a tool'
     github.text,
     /^From the github MCP server \(GitHub\)\.\nAgents with Code Mode call this through execute\./,
   );
+  assert.match(github.text, /\nEvery call is checked as \*/);
   await host.escape();
   assert.match(
     (await openDetail(host, "linear_create_issue")).text,
