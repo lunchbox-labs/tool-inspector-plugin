@@ -1,5 +1,10 @@
-import type { AgentToolAccess, ToolAccess, ToolAgentAccess } from "./access.ts";
-import type { AccessNotes, Host } from "./host.ts";
+import type {
+  AgentToolAccess,
+  AsksAbout,
+  ToolAccess,
+  ToolAgentAccess,
+} from "./access.ts";
+import type { Host } from "./host.ts";
 import { type TextLine, muted } from "./schema-text.ts";
 
 const accessLabels: Record<ToolAccess, string> = {
@@ -9,13 +14,13 @@ const accessLabels: Record<ToolAccess, string> = {
   unknown: "Unknown",
 };
 
-function agentLines(agent: AgentToolAccess): TextLine[] {
-  const { access, exceptions } =
-    agent.offeredToModel === false
-      ? { access: "deny" as const, exceptions: [] }
-      : agent;
+function agentLines({
+  agent,
+  access,
+  exceptions,
+}: AgentToolAccess): TextLine[] {
   return [
-    [{ text: agent.agent, tone: "name" }, muted(`  ${accessLabels[access]}`)],
+    [{ text: agent, tone: "name" }, muted(`  ${accessLabels[access]}`)],
     ...exceptions.map((exception): TextLine => [
       { text: `  ${exception.pattern}`, tone: "name" },
       muted(`: ${accessLabels[exception.access]}`),
@@ -33,13 +38,23 @@ function primaryFirst(left: AgentToolAccess, right: AgentToolAccess): number {
   return rank(left) - rank(right);
 }
 
-function accessNoteLines(
-  { always, permission }: AccessNotes,
-  checked: string,
-): TextLine[] {
-  // An MCP tool can be named like a member that every object inherits.
-  const notes = Object.hasOwn(permission, checked) ? permission[checked] : [];
-  return [...always, ...notes].map((note) => [muted(note)]);
+function checkNotes(asksAbout: AsksAbout, host: Host): string[] {
+  switch (asksAbout) {
+    case "input":
+      return [];
+    case "everything":
+      return [
+        "Every call is checked as *, whatever its input, so rules for particular inputs don't apply.",
+      ];
+    case "nothing":
+      return [
+        `${host.name} never asks about this tool itself. A rule applies only if it denies the tool for every input.`,
+      ];
+    case "unknown":
+      return [
+        "Tool Inspector can't tell whether this tool asks for permission. If it doesn't, it runs without asking unless a rule denies it for every input.",
+      ];
+  }
 }
 
 export function agentAccessLines(
@@ -50,13 +65,16 @@ export function agentAccessLines(
   if (agents.length === 0) {
     return [[muted(`${host.name} reported no agents that use tools.`)]];
   }
-  const permissionNote: TextLine[] =
-    access.permission === access.tool
+  const notes = [
+    ...(access.permission === access.tool
       ? []
-      : [[muted(`Checked as the ${access.permission} permission.`)]];
+      : [`Checked as the ${access.permission} permission.`]),
+    host.accessNote,
+    ...checkNotes(access.asksAbout, host),
+    ...(access.notes ?? []),
+  ];
   return [
-    ...permissionNote,
-    ...accessNoteLines(host.accessNotes, access.permission),
+    ...notes.map((note): TextLine => [muted(note)]),
     ...agents.flatMap(agentLines),
   ];
 }

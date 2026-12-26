@@ -93,6 +93,21 @@ test("read summaries explain Kilo's protected input checks", () => {
   assert.match(text, /protected config/);
 });
 
+test("a tool Kilo checks under another permission, never asks about or can't be told says so", () => {
+  const build = [{ name: "build", mode: "primary", permission: [allowAll] }];
+  assert.match(
+    render("background_process", build),
+    /^Checked as the bash permission\.\n.*\nOnly the command to start or monitor is checked\./,
+  );
+  assert.match(render("cron_create", build), /Kilo never asks about this tool/);
+  assert.match(render("lsp", build), /Every call is checked as \*/);
+  assert.match(render("my_deploy", build), /can't tell whether this tool asks/);
+  assert.doesNotMatch(
+    render("bash", build),
+    /can't tell|never asks|Every call/,
+  );
+});
+
 test("agent manager summaries explain exact action approval requirements", () => {
   const text = render("agent_manager", [
     { name: "build", mode: "primary", permission: [allowAll] },

@@ -10,6 +10,8 @@ import { nativeAgents, opencodeHost } from "../src/host.ts";
 const allowAll = { action: "*", resource: "*", effect: "allow" } as const;
 const always =
   "Configured rules only. A saved approval can already allow a call shown as Ask, and a policy or plugin can still deny or change a call.";
+const neverAsks =
+  "OpenCode never asks about this tool itself. A rule applies only if it denies the tool for every input.";
 const outside =
   "A path outside the project is checked as external_directory first.";
 
@@ -59,18 +61,59 @@ test("only tools that take paths say how paths outside the project are checked",
       [always, outside, "build  Allow"].join("\n"),
     );
   }
-  // cd asks only about where it goes, so its note doesn't say "first".
   assert.equal(
     render({ id: "cd" }, [build]),
     [
       always,
+      neverAsks,
       "A directory outside the project and its worktrees is checked as external_directory.",
       "build  Allow",
     ].join("\n"),
   );
-  for (const id of ["websearch", "github_search"]) {
-    assert.equal(render({ id }, [build]), [always, "build  Allow"].join("\n"));
+  assert.equal(
+    render({ id: "websearch" }, [build]),
+    [always, "build  Allow"].join("\n"),
+  );
+  assert.equal(
+    render({ id: "opencode_worktree_remove", permission: "edit" }, [build]),
+    ["Checked as the edit permission.", always, "build  Allow"].join("\n"),
+  );
+});
+
+test("a tool checked under other permissions than its own names them", () => {
+  const build = { id: "build", mode: "primary", permissions: [allowAll] };
+  for (const [id, never, permissions] of [
+    ["automation_create", true, ["shell", "execute", "subagent"]],
+    ["opencode_artifact_create", true, ["read", "artifact_publish"]],
+    ["machine_copy", true, ["read", "edit", "external_directory"]],
+    ["generate_image", false, ["edit", "read", "webfetch"]],
+  ] as const) {
+    const text = render({ id }, [build]);
+    assert.equal(text.includes(neverAsks), never, id);
+    for (const permission of permissions) {
+      assert.match(text, new RegExp(`\\b${permission}\\b`), id);
+    }
   }
+});
+
+test("a tool that never asks, or that can't be told, says when its rules apply", () => {
+  const cautious = {
+    id: "build",
+    mode: "primary",
+    permissions: [{ action: "*", resource: "*", effect: "ask" }],
+  };
+  assert.equal(
+    render({ id: "opencode_session_prompt" }, [cautious]),
+    [always, neverAsks, "build  Allow"].join("\n"),
+  );
+  assert.equal(
+    render({ id: "my_deploy" }, [cautious]),
+    [
+      always,
+      "Tool Inspector can't tell whether this tool asks for permission. If it doesn't, it runs without asking unless a rule denies it for every input.",
+      "build  Ask",
+    ].join("\n"),
+  );
 });
 
 test("OpenCode's own hidden agents are left out, a hidden custom agent stays, and unreadable rules are unknown", () => {

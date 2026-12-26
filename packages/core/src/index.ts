@@ -1,13 +1,17 @@
 export {
+  type AccessDecision,
   type AgentToolAccess,
+  type AsksAbout,
   type PermissionAction,
   type PermissionRuleInput,
   type ToolAgentAccess,
+  type ToolCheck,
   decide,
   field,
   isCatchAllPattern,
   isPermissionAction,
   readMode,
+  rulesNaming,
   sameDecision,
   unknownDecision,
 } from "./access.ts";

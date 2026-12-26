@@ -1,21 +1,7 @@
 import type { Host } from "@lunchbox-labs/tool-inspector-core";
 
-const protectedConfigPaths = [
-  "Kilo checks protected config paths separately; broad read grants do not automatically authorize sensitive .env files.",
-];
-
 export const kiloHost: Host = {
   name: "Kilo",
-  accessNotes: {
-    always: [
-      "Configured rules only. Kilo can still ask or deny at call time; saved approvals, hard limits, skill commands and sandbox escalation are not resolved here.",
-    ],
-    permission: {
-      read: protectedConfigPaths,
-      edit: protectedConfigPaths,
-      agent_manager: [
-        "Agent manager prompt, stop, move and answer actions need exact action rules; broad grants can still ask first.",
-      ],
-    },
-  },
+  accessNote:
+    "Configured rules only. Kilo can still ask or deny at call time; saved approvals, hard limits, skill commands and sandbox escalation are not resolved here.",
 };

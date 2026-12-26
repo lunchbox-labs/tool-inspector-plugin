@@ -1,7 +1,7 @@
 /**
  * Works out which agents may use each tool, following the permission rules
  * OpenCode 2 applies when it offers tools to a model and when a tool asks for
- * permission.
+ * permission. The tool's own code asks, so what a call is checked for is in `tool-checks.ts`.
  *
  * Each agent's `permissions` already combine the host's defaults, the
  * configured rules and the agent's own. The host applies them and then the
@@ -14,6 +14,7 @@
 
 import {
   type AgentToolAccess,
+  type AsksAbout,
   type PermissionAction,
   type PermissionRuleInput,
   type ToolAgentAccess,
@@ -22,13 +23,10 @@ import {
   isCatchAllPattern,
   isPermissionAction,
   readMode,
+  rulesNaming,
   unknownDecision,
 } from "@lunchbox-labs/tool-inspector-core";
-
-export interface ToolPermission {
-  readonly id: string;
-  readonly permission: string;
-}
+import { type ToolPermission, toolCheck } from "./tool-checks.ts";
 
 export interface ToolAgentAccessOptions {
   /** The current session's own rules, applied after each agent's. Leave out outside a session. */
@@ -85,6 +83,7 @@ function offered(matching: readonly PermissionRuleInput[]): boolean {
 function agentAccess(
   agent: unknown,
   permission: string,
+  asksAbout: AsksAbout,
   sessionRules: readonly PermissionRuleInput[] | undefined,
   nativeAgents: readonly string[],
 ): AgentToolAccess | undefined {
@@ -102,10 +101,8 @@ function agentAccess(
   if (agentRules === undefined || sessionRules === undefined) {
     return { ...summary, ...unknownDecision };
   }
-  return {
-    ...summary,
-    ...decide(permission, [...agentRules, ...sessionRules], offered),
-  };
+  const matching = rulesNaming(permission, [...agentRules, ...sessionRules]);
+  return { ...summary, ...decide(asksAbout, matching, offered(matching)) };
 }
 
 /**
@@ -119,13 +116,23 @@ export function createToolAccessResolver(
   const sessionRules = readRuleset(options.sessionPermissions ?? []);
   const nativeAgents = options.nativeAgents ?? [];
   const listed = Array.isArray(agents) ? (agents as unknown[]) : [];
-  return (tool) => ({
-    tool: tool.id,
-    permission: tool.permission,
-    agents: listed
-      .map((agent) =>
-        agentAccess(agent, tool.permission, sessionRules, nativeAgents),
-      )
-      .filter((access) => access !== undefined),
-  });
+  return (tool) => {
+    const check = toolCheck(tool);
+    return {
+      ...check,
+      tool: tool.id,
+      permission: tool.permission,
+      agents: listed
+        .map((agent) =>
+          agentAccess(
+            agent,
+            tool.permission,
+            check.asksAbout,
+            sessionRules,
+            nativeAgents,
+          ),
+        )
+        .filter((access) => access !== undefined),
+    };
+  };
 }

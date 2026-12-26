@@ -12,7 +12,7 @@ import {
   textLines,
   toolDetail,
 } from "@lunchbox-labs/tool-inspector-core";
-import { type ToolPermission, createToolAccessResolver } from "./access.ts";
+import { createToolAccessResolver } from "./access.ts";
 import { createDetailView } from "./detail-view.ts";
 import {
   nativeAgents,
@@ -28,6 +28,7 @@ import {
   serverLabel,
 } from "./mcp-servers.ts";
 import { type ListedTool, listedTools, toolInspectorRpc } from "./rpc.ts";
+import type { ToolPermission } from "./tool-checks.ts";
 
 type Context = Plugin.Context;
 type Location = NonNullable<Context["location"]>;

@@ -226,15 +226,12 @@ test("a primary tool the agent's own rules name is still turned off", () => {
 
 test("turning a tool off replaces only the session rules named exactly for it", () => {
   const { planner } = accessFor(
-    "todowrite",
-    [
-      {
-        name: "planner",
-        mode: "subagent",
-        permission: [rule("*", "allow"), rule("todowrite", "allow")],
-      },
-    ],
-    { sessionPermission: [rule("t*", "deny", "x")], primaryTools: ["task"] },
+    "webfetch",
+    [{ name: "planner", mode: "subagent", permission: [rule("*", "allow")] }],
+    {
+      sessionPermission: [rule("web*", "deny", "x")],
+      primaryTools: ["websearch"],
+    },
   );
   assert.deepEqual(
     [planner.access, planner.exceptions, planner.offeredToModel],
@@ -349,6 +346,103 @@ test("a subagent's deny that the session already has isn't repeated", () => {
     },
   );
   assert.deepEqual([reviewer.access, reviewer.offeredToModel], ["deny", true]);
+});
+
+test("tools that ask under another permission follow its rules, and are withheld by their own", () => {
+  const agents = [
+    {
+      name: "careful",
+      mode: "primary",
+      permission: [
+        rule("*", "allow"),
+        rule("bash", "ask"),
+        rule("bash", "deny", "rm *"),
+        rule("recall", "deny"),
+        rule("write", "ask"),
+        rule("read", "ask", "*.env"),
+        rule("background_process", "allow"),
+        rule("background_process", "deny", "git *"),
+      ],
+    },
+    {
+      name: "withheld",
+      mode: "primary",
+      permission: [rule("*", "allow"), rule("background_process", "deny")],
+    },
+  ];
+  const result = [
+    "background_process",
+    "kilo_local_recall",
+    "generate_image",
+    "send_file",
+  ].map(createToolAccessResolver(agents));
+  assert.deepEqual(
+    result.map((entry) => [
+      entry.permission,
+      entry.agents[0].access,
+      entry.agents[0].exceptions,
+      entry.agents[0].offeredToModel,
+    ]),
+    [
+      ["bash", "ask", [{ pattern: "rm *", access: "deny" }], true],
+      ["recall", "deny", [], true],
+      ["write", "ask", [], true],
+      ["read", "allow", [{ pattern: "*.env", access: "ask" }], true],
+    ],
+  );
+  assert.deepEqual(
+    [result[0].agents[1].access, result[0].agents[1].offeredToModel],
+    ["deny", false],
+  );
+});
+
+test("a tool that never asks is allowed unless a rule withholds it", () => {
+  const access = accessFor("cron_create", [
+    { name: "cautious", mode: "primary", permission: [rule("*", "ask")] },
+    {
+      name: "narrow",
+      mode: "primary",
+      permission: [rule("*", "deny"), rule("cron_create", "allow", "daily*")],
+    },
+    { name: "locked", mode: "primary", permission: [rule("*", "deny")] },
+    { name: "broken", mode: "primary" },
+  ]);
+  assert.deepEqual(
+    Object.values(access).map(({ access, exceptions }) => [access, exceptions]),
+    [
+      ["allow", []],
+      ["allow", []],
+      ["deny", []],
+      ["unknown", []],
+    ],
+  );
+});
+
+test("a tool that always asks about * ignores rules for particular inputs", () => {
+  for (const tool of ["lsp", "todowrite", "board_post"]) {
+    const access = accessFor(tool, [
+      {
+        name: "narrowDeny",
+        mode: "primary",
+        permission: [rule(tool, "allow"), rule(tool, "deny", "secrets/**")],
+      },
+      {
+        name: "narrowAllow",
+        mode: "primary",
+        permission: [rule(tool, "deny"), rule(tool, "allow", "src/**")],
+      },
+    ]);
+    assert.deepEqual(
+      Object.values(access).map(({ access, exceptions }) => [
+        access,
+        exceptions,
+      ]),
+      [
+        ["allow", []],
+        ["deny", []],
+      ],
+    );
+  }
 });
 
 test("a tool stays offered to the model unless its last rule denies every input", () => {

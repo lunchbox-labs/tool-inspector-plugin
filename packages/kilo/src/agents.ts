@@ -1,11 +1,13 @@
 /**
  * Works out which agents may use each tool under Kilo 7.9's permission rules. An agent's ruleset
  * already combines the host's defaults, the global settings and the agent's own rules, and disabled
- * agents are already left out. What Kilo decides at call time, from the input, saved approvals or
+ * agents are already left out. The tool's own code asks for permission, so what a call is checked
+ * for is in `tool-checks.ts`. What Kilo decides at call time, from the input, saved approvals or
  * hard limits, isn't covered.
  */
 
 import {
+  type AccessDecision,
   type AgentToolAccess,
   type PermissionRuleInput,
   type ToolAgentAccess,
@@ -13,9 +15,11 @@ import {
   field,
   isPermissionAction,
   readMode,
+  rulesNaming,
   sameDecision,
   unknownDecision,
 } from "@lunchbox-labs/tool-inspector-core";
+import { toolCheck } from "./tool-checks.ts";
 
 export interface AgentInput {
   readonly name: string;
@@ -200,6 +204,30 @@ function subagentSetup(
   };
 }
 
+/** The permission whose rules decide whether the host offers a tool to the model. */
+function offeringPermission(tool: string): string {
+  if (editTools.has(tool)) {
+    return "edit";
+  }
+  return mcpResourceReadTools.has(tool) ? "read" : tool;
+}
+
+/** The permission a tool's calls are checked under, which can differ from the one it's offered by. */
+function callPermission(tool: string): string {
+  return toolCheck(tool).permission ?? offeringPermission(tool);
+}
+
+function toolDecision(
+  tool: string,
+  rules: readonly PermissionRuleInput[],
+): AccessDecision {
+  return decide(
+    toolCheck(tool).asksAbout,
+    rulesNaming(callPermission(tool), rules),
+    offered(rulesNaming(offeringPermission(tool), rules)),
+  );
+}
+
 interface Settings {
   readonly sessionRules: readonly PermissionRuleInput[] | undefined;
   readonly primaryTools: readonly string[] | undefined;
@@ -218,7 +246,6 @@ const neverOffered: Pick<
 function agentAccess(
   agent: AgentInput,
   tool: string,
-  permission: string,
   { sessionRules, primaryTools, subagentDepth }: Settings,
 ): AgentToolAccess {
   const mode = readMode(agent.mode);
@@ -235,7 +262,7 @@ function agentAccess(
   const primaryDecision = () =>
     sessionRules === undefined
       ? unknownDecision
-      : decide(permission, [...agentRules, ...sessionRules], offered);
+      : toolDecision(tool, [...agentRules, ...sessionRules]);
   const subagentDecision = () => {
     if (
       primaryTools === undefined ||
@@ -256,7 +283,7 @@ function agentAccess(
     );
     return setup.toolsOff.has(tool)
       ? neverOffered
-      : decide(permission, [...agentRules, ...setup.sessionRules], offered);
+      : toolDecision(tool, [...agentRules, ...setup.sessionRules]);
   };
   switch (mode) {
     case "subagent":
@@ -272,16 +299,6 @@ function agentAccess(
     case "unknown":
       return { ...summary, ...primaryDecision() };
   }
-}
-
-export function permissionForTool(toolId: string): string {
-  if (editTools.has(toolId)) {
-    return "edit";
-  }
-  if (mcpResourceReadTools.has(toolId)) {
-    return "read";
-  }
-  return toolId;
 }
 
 /**
@@ -300,14 +317,10 @@ export function createToolAccessResolver(
   const readableAgents = readItems(agents)
     .map(readAgent)
     .filter((agent) => agent !== undefined);
-  return (tool) => {
-    const permission = permissionForTool(tool);
-    return {
-      tool,
-      permission,
-      agents: readableAgents.map((agent) =>
-        agentAccess(agent, tool, permission, settings),
-      ),
-    };
-  };
+  return (tool) => ({
+    ...toolCheck(tool),
+    tool,
+    permission: callPermission(tool),
+    agents: readableAgents.map((agent) => agentAccess(agent, tool, settings)),
+  });
 }

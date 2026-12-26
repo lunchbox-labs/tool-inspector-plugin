@@ -21,6 +21,22 @@ export interface PatternAccess {
   readonly access: PermissionAction;
 }
 
+/**
+ * What a tool's own code asks the host about when it's called. Neither host checks calls itself, so
+ * the rules for a tool's permission apply to a call only as far as the tool asks:
+ * - `input`: about the call's input, such as a path or command, which the rules' patterns match.
+ * - `everything`: always about the pattern `*`, whatever the input.
+ * - `nothing`: never about the tool itself, though it can ask under other permissions.
+ * - `unknown`: the host doesn't say, as for a plugin's tool.
+ */
+export type AsksAbout = "input" | "everything" | "nothing" | "unknown";
+
+export interface ToolCheck {
+  readonly asksAbout: AsksAbout;
+  /** What else the host checks for this tool, or when it doesn't. */
+  readonly notes?: readonly string[];
+}
+
 export interface AccessDecision {
   /**
    * Access for inputs that no pattern in `exceptions` matches. The host can still ask at call time for
@@ -47,7 +63,7 @@ export interface AgentToolAccess extends AccessDecision {
   readonly whenSubagent?: AccessDecision;
 }
 
-export interface ToolAgentAccess {
+export interface ToolAgentAccess extends ToolCheck {
   readonly tool: string;
   /** The permission name the host checks for this tool, such as `edit` for `write`. */
   readonly permission: string;
@@ -108,18 +124,35 @@ export function isCatchAllPattern(pattern: string): boolean {
   return /^\*+(?: \*)?$/.test(pattern);
 }
 
-/**
- * The general access and pattern exceptions the rules give one permission. `offered` receives the
- * rules that name the permission, in order, and says whether the host still offers the tool.
- */
-export function decide(
+export function rulesNaming(
   permission: string,
   rules: readonly PermissionRuleInput[],
-  offered: (matching: readonly PermissionRuleInput[]) => boolean,
+): PermissionRuleInput[] {
+  return rules.filter((rule) => matchesWildcard(permission, rule.permission));
+}
+
+/** The general access and pattern exceptions that the rules naming a tool's permission give it. */
+export function decide(
+  asksAbout: AsksAbout,
+  matching: readonly PermissionRuleInput[],
+  offeredToModel: boolean,
 ): AccessDecision {
-  const matching = rules.filter((rule) =>
-    matchesWildcard(permission, rule.permission),
-  );
+  if (!offeredToModel) {
+    return { access: "deny", exceptions: [], offeredToModel };
+  }
+  if (asksAbout === "nothing") {
+    return { access: "allow", exceptions: [], offeredToModel };
+  }
+  if (asksAbout === "everything") {
+    const lastRule = matching.findLast((rule) =>
+      matchesWildcard("*", rule.pattern),
+    );
+    return {
+      access: lastRule?.action ?? "ask",
+      exceptions: [],
+      offeredToModel,
+    };
+  }
   const lastCatchAll = matching.findLastIndex((rule) =>
     isCatchAllPattern(rule.pattern),
   );
@@ -140,7 +173,7 @@ export function decide(
   return {
     access,
     exceptions: firstChange === -1 ? [] : exceptions.slice(firstChange),
-    offeredToModel: offered(matching),
+    offeredToModel,
   };
 }
 
