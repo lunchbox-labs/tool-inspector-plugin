@@ -295,6 +295,20 @@ async function standardJsonSchema(
 }
 
 /**
+ * Effect and Standard schemas already converted, which the host also converts once per object.
+ * Plain JSON Schema isn't kept, since a plugin can change it in place. The text gives each answer
+ * its own copy, because another plugin can call the RPC in this process and change what it gets.
+ */
+const convertedSchemas = new WeakMap<object, string>();
+
+function keepConverted(schema: object, converted: InputSchema): InputSchema {
+  if ("schema" in converted) {
+    convertedSchemas.set(schema, JSON.stringify(converted.schema));
+  }
+  return converted;
+}
+
+/**
  * Converts a registered tool's input to JSON Schema, following the host's own conversion case
  * by case: no input is an empty schema, a Standard Schema converts itself, an Effect schema goes
  * through the host's Effect and the host's simplification, and any other object is taken as JSON
@@ -315,8 +329,12 @@ export async function inputJsonSchema(
         ? { schema: input }
         : { error: "its input isn't a schema" };
     }
+    const converted = convertedSchemas.get(input);
+    if (converted !== undefined) {
+      return { schema: JSON.parse(converted) as unknown };
+    }
     if ("~standard" in input) {
-      return await standardJsonSchema(input, loaders);
+      return keepConverted(input, await standardJsonSchema(input, loaders));
     }
     // An Effect schema is never a plain object, so plain JSON Schema needs no Effect.
     if (isPlainObject(input)) {
@@ -330,9 +348,9 @@ export async function inputJsonSchema(
         error: `this plugin couldn't load Effect to check it (${errorText(error)})`,
       };
     }
-    return jsonOnly(
-      effect.isSchema(input) ? effectJsonSchema(effect, input) : input,
-    );
+    return effect.isSchema(input)
+      ? keepConverted(input, jsonOnly(effectJsonSchema(effect, input)))
+      : jsonOnly(input);
   } catch (error) {
     return { error: errorText(error) };
   }
