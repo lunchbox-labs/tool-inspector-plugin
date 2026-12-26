@@ -413,7 +413,7 @@ test("malformed or odd schema parts render instead of throwing", () => {
   );
 });
 
-test("fields that must not be sent read never, not any", () => {
+test("schemas that no value matches read never, or add nothing to an object or tuple", () => {
   // The target of OpenCode's automation_create, where each option forbids the other's fields.
   assert.equal(
     render({
@@ -440,6 +440,12 @@ test("fields that must not be sent read never, not any", () => {
           ],
         },
         excluded: { not: { type: "string" } },
+        empty: { type: "object", additionalProperties: { not: {} } },
+        pair: {
+          type: "array",
+          prefixItems: [{ type: "string" }, { type: "number" }],
+          items: { not: {} },
+        },
       },
       $defs: { Absent: { not: {} } },
     }),
@@ -452,6 +458,8 @@ test("fields that must not be sent read never, not any", () => {
       "    subagent  string, required",
       "    session  never",
       "excluded  any",
+      "empty  object",
+      "pair  tuple of string, number",
     ].join("\n"),
   );
 });

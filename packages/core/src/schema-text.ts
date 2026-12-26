@@ -376,8 +376,7 @@ function nonEmptyList(value: unknown): unknown[] | undefined {
 function rejectsEveryValue(schema: unknown): boolean {
   return (
     schema === false ||
-    (isObject(schema) &&
-      (schema.not === true || (isObject(schema.not) && isEmpty(schema.not))))
+    (isObject(schema) && isObject(schema.not) && isEmpty(schema.not))
   );
 }
 
@@ -637,7 +636,7 @@ function typeName(
       const tuple = `tuple of ${namedValues(elements, nestedName, ", ")}`;
       const rest =
         prefixItems === undefined ? node.additionalItems : node.items;
-      return isObject(rest) && !isEmpty(rest)
+      return isObject(rest) && !isEmpty(rest) && !rejectsEveryValue(rest)
         ? `${tuple}, then ${pluralType(nestedName(rest))}`
         : tuple;
     }
@@ -678,7 +677,11 @@ function typeName(
     isObject(node.properties) ||
     inheritance(node, rendering, resolved.visiting).hasFields;
   if (type === "object" || listsFields) {
-    if (!listsFields && isObject(node.additionalProperties)) {
+    if (
+      !listsFields &&
+      isObject(node.additionalProperties) &&
+      !rejectsEveryValue(node.additionalProperties)
+    ) {
       return `object with ${nestedName(node.additionalProperties)} values`;
     }
     return "object";
